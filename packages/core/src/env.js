@@ -3,8 +3,6 @@ const { isPlainObject } = require('./validate')
 const JSON_VARIABLE = 'AWS_SECRETS_JSON'
 
 let memory
-// Keys this package wrote to the environment, with the value written. A later refresh may replace them.
-const written = new Map()
 
 // The OS refuses an empty name, a name with "=" and a name with a NUL character.
 const isValidName = (key) => key !== '' && !key.includes('=') && !key.includes('\0')
@@ -21,20 +19,33 @@ const parseJsonVariable = (raw) => {
   return parsed
 }
 
+// The secret published last: the memory, or the variable that a parent process left.
+// A worker process starts with no memory, but it inherits the variable.
+const lastPublished = (env) => {
+  if (memory !== undefined) return memory
+  try {
+    const parsed = JSON.parse(env[JSON_VARIABLE] ?? '')
+    return isPlainObject(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// A variable that still holds the value published last is ours, so a refresh may replace it.
 // Returns the names of the skipped keys, never a value.
 function publishToEnv(secrets, { override = false, env = process.env } = {}) {
   if (!isPlainObject(secrets)) throw new Error('The secrets must be an object of key/value pairs.')
+  const previous = lastPublished(env)
   const skipped = []
   for (const [key, value] of Object.entries(secrets)) {
     if (typeof value !== 'string') continue
     const current = env[key]
-    const ours = written.has(key) && written.get(key) === current
+    const ours = typeof previous?.[key] === 'string' && previous[key] === current
     if (!isValidName(key) || (current !== undefined && !ours && !override)) {
       skipped.push(key)
       continue
     }
     env[key] = value
-    written.set(key, value)
   }
   env[JSON_VARIABLE] = JSON.stringify(secrets)
   memory = secrets
@@ -50,10 +61,9 @@ function readSecrets({ env = process.env } = {}) {
 
 const hasSecrets = ({ env = process.env } = {}) => memory !== undefined || Boolean(env[JSON_VARIABLE])
 
-// Test helper: forgets the memory and the written keys.
+// Test helper: forgets the memory, as a new process would.
 function resetEnvState() {
   memory = undefined
-  written.clear()
 }
 
 module.exports = { publishToEnv, readSecrets, hasSecrets, resetEnvState, JSON_VARIABLE }

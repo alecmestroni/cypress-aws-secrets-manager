@@ -119,7 +119,7 @@ module.exports = async () => {
 - An existing variable is never overwritten, unless `override: true`. One warning lists the skipped keys by name, never by value.
 - A key that is not a valid variable name is skipped too: an empty name, or one with `=` or a NUL character. The same warning lists it.
 - The core prints one summary line when it loads the secret. This package prints only that warning.
-- `updateSecret` replaces the variables this package set earlier. It never replaces one that a person changed, unless `override: true`.
+- `updateSecret` replaces the variables this package set earlier, also in a worker, where the global setup set them. It never replaces one that a person changed, unless `override: true`.
 - The whole secret goes into `AWS_SECRETS_JSON`, so `getSecrets()` works in every worker and child process, non-string values included. A variable holds about 128 KB on Linux: keep the secret smaller.
 
 ## Security notes

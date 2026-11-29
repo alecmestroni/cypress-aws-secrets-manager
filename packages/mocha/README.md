@@ -130,7 +130,8 @@ await updateSecret({ token: 'new-token' }) // options are optional: the configur
 
 It merges the values into the stored secret and into the local copy.
 Then it refreshes `AWS_SECRETS_JSON`, the memory and the string keys of `process.env` in this process.
-A variable you set yourself stays untouched, unless `override: true`. A key this package set earlier is refreshed.
+A variable you set yourself stays untouched, unless `override: true`. A key this package set earlier is refreshed,
+also in a parallel worker, where the main process set it.
 Other processes keep their old copy.
 
 ## Security notes

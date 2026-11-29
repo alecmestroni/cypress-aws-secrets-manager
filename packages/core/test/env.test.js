@@ -67,6 +67,44 @@ describe('publishToEnv', () => {
     expect(env.A).toBe('v2')
   })
 
+  // resetEnvState() stands for a new worker process: no memory, and the environment it inherited.
+  it('in a worker, refreshes a variable that the parent process wrote', () => {
+    publishToEnv({ A: 'v1', B: 'b' }, { env })
+    resetEnvState()
+    expect(publishToEnv({ A: 'v2', B: 'b' }, { env })).toEqual([])
+    expect(env.A).toBe('v2')
+  })
+
+  it('in a worker, keeps a variable that the parent process skipped', () => {
+    env.A = 'set-by-someone-else'
+    expect(publishToEnv({ A: 'v1' }, { env })).toEqual(['A'])
+    resetEnvState()
+    expect(publishToEnv({ A: 'v2' }, { env })).toEqual(['A'])
+    expect(env.A).toBe('set-by-someone-else')
+  })
+
+  it('in a worker, keeps a variable that someone changed after the parent wrote it', () => {
+    publishToEnv({ A: 'v1' }, { env })
+    resetEnvState()
+    env.A = 'by-hand'
+    expect(publishToEnv({ A: 'v2' }, { env })).toEqual(['A'])
+    expect(env.A).toBe('by-hand')
+  })
+
+  it('treats a broken AWS_SECRETS_JSON as no publish, and replaces it', () => {
+    env.A = 'x'
+    env[JSON_VARIABLE] = '{broken'
+    expect(publishToEnv({ A: 'v' }, { env })).toEqual(['A'])
+    expect(JSON.parse(env[JSON_VARIABLE])).toEqual({ A: 'v' })
+  })
+
+  it('never takes a non-string published value as ours', () => {
+    env.N = '3'
+    env[JSON_VARIABLE] = JSON.stringify({ N: 3 })
+    expect(publishToEnv({ N: '4' }, { env })).toEqual(['N'])
+    expect(env.N).toBe('3')
+  })
+
   it('does not refresh a value that someone changed after the first write', () => {
     publishToEnv({ A: 'v1' }, { env })
     env.A = 'by-hand'
@@ -152,11 +190,10 @@ describe('readSecrets', () => {
     expect(catchError(() => readSecrets({ env })).message).not.toContain(SENTINEL)
   })
 
-  it('resetEnvState forgets the memory and the written keys', () => {
+  it('resetEnvState forgets the memory, as a new process would', () => {
     publishToEnv({ A: 'v1' }, { env })
     resetEnvState()
     expect(readSecrets({ env: {} })).toBeUndefined()
-    expect(publishToEnv({ A: 'v2' }, { env })).toEqual(['A'])
   })
 
   it('works in a child process that inherits the variable, non-strings included', () => {

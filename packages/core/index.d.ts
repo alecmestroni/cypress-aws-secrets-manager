@@ -88,7 +88,8 @@ export interface PublishOptions extends ResolveEnvironment {
 
 /**
  * Puts the string values in the environment and the whole secret in AWS_SECRETS_JSON.
- * Returns the names of the skipped keys: invalid names, and variables that already exist.
+ * A variable that still holds the value published last, also by a parent process, is refreshed.
+ * Returns the names of the skipped keys: invalid names, and variables that someone else set.
  */
 export function publishToEnv(secrets: Secrets, options?: PublishOptions): string[]
 
@@ -97,5 +98,5 @@ export function readSecrets(environment?: ResolveEnvironment): Secrets | undefin
 
 export function hasSecrets(environment?: ResolveEnvironment): boolean
 
-/** Test helper: forgets the memory and the keys written. */
+/** Test helper: forgets the memory, as a new process would. */
 export function resetEnvState(): void
