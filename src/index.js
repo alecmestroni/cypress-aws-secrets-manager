@@ -9,6 +9,7 @@ const {
   getAwsSecrets,
   writeSecretsToFile,
   logSecrets,
+  updateSecret,
 } = require("./utils")
 const { setSilentMode } = require("./config")
 const chalk = require("chalk")
@@ -38,12 +39,12 @@ async function getSecretFromAWS(env, directory) {
   try {
     if (localDir) {
       const tempFilePath = createFilePath(localDir, secretName)
-      const jsonFilePath = path.join(directory, tempFilePath)
+      const jsonFilePath = path.resolve(directory ?? process.cwd(), tempFilePath)
       info(`Extracting local configurations from: "${jsonFilePath}"\n`)
       if (fs.existsSync(jsonFilePath)) {
         const secrets = getLocalSecrets(jsonFilePath)
         env = updateEnvWithSecrets(env, secrets, tempFilePath)
-        logSecrets(secrets, tempFilePath) // logSecrets userà internamente logger.js
+        logSecrets(secrets, tempFilePath)
         return env
       } else {
         warn(`⚠️ Warning loading secrets: Local file not found. Trying to fetch from AWS Secrets Manager...`)
@@ -58,7 +59,7 @@ async function getSecretFromAWS(env, directory) {
 
     if (localDir) {
       const tempFilePath = createFilePath(localDir, secretName)
-      const jsonFilePath = path.join(directory, tempFilePath)
+      const jsonFilePath = path.resolve(directory ?? process.cwd(), tempFilePath)
       writeSecretsToFile(jsonFilePath, secrets)
       info(`\n√ Secrets saved locally in: "${jsonFilePath}"`)
     }
@@ -70,4 +71,4 @@ async function getSecretFromAWS(env, directory) {
   return env
 }
 
-module.exports = { getSecretFromAWS }
+module.exports = { getSecretFromAWS, updateSecret }

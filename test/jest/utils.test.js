@@ -7,6 +7,7 @@ jest.mock('fs', () => ({
     writeFileSync: jest.fn(),
     mkdirSync: jest.fn(),
     readFileSync: jest.fn(),
+    chmodSync: jest.fn(),
     promises: {
         access: jest.fn(),
         readFile: jest.fn()
@@ -49,8 +50,9 @@ describe('Utils Functions', () => {
 
         utils.writeSecretsToFile(jsonFilePath, localSecret);
 
-        expect(fs.mkdirSync).toHaveBeenCalledWith(path.dirname(jsonFilePath), { recursive: true });
-        expect(fs.writeFileSync).toHaveBeenCalledWith(jsonFilePath, JSON.stringify(localSecret, null, 1));
+        expect(fs.mkdirSync).toHaveBeenCalledWith(path.dirname(jsonFilePath), { recursive: true, mode: 0o700 });
+        expect(fs.writeFileSync).toHaveBeenCalledWith(jsonFilePath, JSON.stringify(localSecret, null, 1), { mode: 0o600 });
+        expect(fs.chmodSync).toHaveBeenCalledWith(jsonFilePath, 0o600);
     });
 
     it('should read local secrets from a file', () => {

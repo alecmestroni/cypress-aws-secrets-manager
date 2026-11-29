@@ -1,14 +1,10 @@
-const chalk = require("chalk");
-const {
-    updateSecret,
-} = require('./utils');
+const { updateSecret } = require('./utils')
 
+// projectRoot is the folder of cypress.config.js: the base for pathToCredentials and AWS_SECRETS_LOCAL_DIR.
 module.exports = (on, config) => {
-    // Expose plugin tasks
-    on('task', {
-        updateSecret(secretValue) {
-            return updateSecret(config.env, secretValue);
-        }
-    });
+  on('task', {
+    updateSecret(secretValue) {
+      return updateSecret(config.env, secretValue, config.projectRoot)
+    }
+  })
 }
-
