@@ -1,5 +1,5 @@
 # Tests every pull request and every push to main, then publishes to npm from main.
-# For more information see: https://docs.github.com/en/actions/publishing-packages/publishing-nodejs-packages
+# npm trusted publishing names this file, so keep its file name.
 
 name: Node.js Package
 
@@ -16,28 +16,69 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  unit:
+    name: unit (node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Node 20 is the oldest that the AWS SDK supports. Each version loads ES module configs its own way.
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      # Before any install: a lockfile must never take our packages from a registry.
+      - run: node scripts/check-lockfile.js
+      - run: npm ci
+      - run: npm test
+
+  cypress:
+    name: cypress ${{ matrix.cypress }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # Oldest Cypress with cy.env() and the latest release
         cypress: ['15.10.0', 'latest']
-    name: test (cypress ${{ matrix.cypress }})
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      - run: node scripts/check-lockfile.js
+      # The test project links the plugin. The plugin finds its dependencies in the root node_modules.
       - run: npm ci
       - run: cd packages/cypress/test && npm ci
       - run: cd packages/cypress/test && npm install --no-save cypress@${{ matrix.cypress }}
       - run: cd packages/cypress/test && npm run cy:run
-      - run: cd packages/cypress/test && npx jest
-  publish-gpr:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
+
+  e2e:
+    name: e2e ${{ matrix.runner }} (packed tarballs)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [cypress, mocha, playwright]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: node scripts/check-lockfile.js
+      - run: npm ci
+      # A fresh project installs the tarballs as a user does, and reads a stub Secrets Manager.
+      - run: npm run e2e -- ${{ matrix.runner }}
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit, cypress, e2e]
+    runs-on: ubuntu-latest
+    # Two quick merges must not race to publish the same version.
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
     permissions:
       contents: read
       # Required by npm trusted publishing (OIDC): no NPM_TOKEN secret is used
@@ -50,17 +91,17 @@ jobs:
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
       - run: npm --version
-      # No install script runs in the job that can mint the publish token.
-      - run: npm ci --ignore-scripts
-      # A merge without a version bump is not a release: skip it instead of failing on npm.
-      - name: Publish a new version only
+      # No install: the packages have no build step, and no dependency runs in the job that can mint the token.
+      # The wrappers depend on the core, so the core goes first, and a failed publish stops the loop.
+      - name: Publish each new version, the core first
         run: |
-          cd packages/cypress
-          name=$(node -p "require('./package.json').name")
-          version=$(node -p "require('./package.json').version")
-          # Compare what npm prints, not its exit code: only an exact match means the version is out.
-          if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
-            echo "$name@$version is already on npm: nothing to publish"
-          else
-            npm publish
-          fi
+          for dir in packages/core packages/cypress packages/mocha packages/playwright; do
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            # Compare what npm prints, not its exit code: only an exact match means the version is out.
+            if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "$name@$version is already on npm: nothing to publish"
+            else
+              (cd "$dir" && npm publish)
+            fi
+          done
