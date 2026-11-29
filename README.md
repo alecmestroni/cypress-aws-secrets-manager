@@ -173,6 +173,15 @@ Must be an object containing the new secretString for the secretKey to update & 
 **Returns**:
 A promise that resolves with the AWS Secrets Manager response if the secret is updated successfully, or rejects with an error if the update fails.
 
+When `AWS_SECRETS_LOCAL_DIR` is set, the local copy is updated too, so the next run does not load the old values.
+
+The same function is available in Node, outside a Cypress task:
+
+```javascript
+const { updateSecret } = require("cypress-aws-secrets-manager")
+await updateSecret(config.env, { secretKey: "secretString" }, __dirname)
+```
+
 #### updateSecret Usage
 
 ```javascript
@@ -199,12 +208,14 @@ Environment variables should be easily modifiable from the command line (see [he
 
 | Parameter                 | Mandatory | Notes                                                                                                                                  | Default |
 | ------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| AWS_SSO_STRATEGY          | TRUE      | A string that defines the AWS login strategy (see [here](#aws-login-strategies) for details)                                           | —       |
+| AWS_SSO_STRATEGY          | FALSE     | A string that defines the AWS login strategy (see [here](#aws-login-strategies) for details)                                           | `multi` |
 | AWS_SECRET_MANAGER_CONFIG | TRUE      | An object that contains the essential configuration parameters (see [here](#define-aws_secret_manager_config-object) for details)      | —       |
-| AWS_SECRETS_LOCAL_DIR     | FALSE     | Directory path where secrets should be saved locally. If not specified, secrets will not be saved.                                     | —       |
+| AWS_SECRETS_LOCAL_DIR     | FALSE     | Directory where secrets are saved locally, relative to the folder of `cypress.config.js` or absolute. If not specified, secrets are not saved. | —       |
 | **ENV_LOG_MODE**          | FALSE     | When set to `'silent'`, restricts plugin log output to only key status messages (see [Silent mode](#silent-mode-env_log_mode-silent)). | `''`    |
 
 ### Define AWS_SECRET_MANAGER_CONFIG object
+
+The secret must be a JSON object of key/value pairs, the Secrets Manager "key/value" type. A plaintext or binary secret is refused, and its value is never printed.
 
 The main object required by this library is `AWS_SECRET_MANAGER_CONFIG`, which contains the following parameters:
 
@@ -226,7 +237,7 @@ The main object required by this library is `AWS_SECRET_MANAGER_CONFIG`, which c
 | `region`            | ✅ Yes                                                        | AWS Secrets Manager region                                                 | —                                  |
 | `profile`           | ❌ No                                                         | AWS SSO profile name                                                       | `'default'` profile                |
 | `kmsKeyId`          | Required only when updating a secret from another AWS account | AWS KMS key ID used for secret encryption                                  | —                                  |
-| `pathToCredentials` | ❌ No                                                         | Path to credentials file (used with `credentials` to write them to a file) | Same folder as `cypress.config.js` |
+| `pathToCredentials` | ❌ No                                                         | Path to the credentials JSON file used by the `credentials` strategy, relative to the folder of `cypress.config.js` or absolute. Keep it outside your repository. | — |
 
 ### AWS Login Strategies
 
@@ -235,8 +246,8 @@ The next configurations are external to the `AWS_SECRET_MANAGER_CONFIG` because 
 - If `profile` is set, the plugin will use the profile name specified inside the `AWS_SECRET_MANAGER_CONFIG` (if not specified, the default profile will be used).
 - **AWS_SSO_STRATEGY**: `'profile'|'default'|'credentials'|'unset'|'multi'`
   - If `default` will use the default sso config.
-  - If `credentials` will log with aws credentials, need **access_key**, **secret_key** and **session_token** specified in a pathToCredential variable.
-  - If `unset` will log with aws credentials, need **access_key**, **secret_key** and **session_token** as environment variable.
+  - If `credentials` will log with the AWS credentials in the file at `pathToCredentials`: **accessKeyId** and **secretAccessKey**, plus **sessionToken** for temporary credentials.
+  - If `unset` will log with the default AWS credential chain of the SDK, for example the **AWS_ACCESS_KEY_ID**, **AWS_SECRET_ACCESS_KEY** and **AWS_SESSION_TOKEN** environment variables.
   - If `multi` will try with every strategy, fails only after trying them all.
 
 | AWS_SSO_STRATEGY | AWS Auth Type |
@@ -249,7 +260,7 @@ The next configurations are external to the `AWS_SECRET_MANAGER_CONFIG` because 
 
 #### Credential File example
 
-This credential file is used with the AWS IAM strategy. It is optional.
+This credential file is used with the AWS IAM strategy. It is optional. `sessionToken` is needed only for temporary credentials: a long-term IAM user key has none.
 
 ```json
 // pathToCredentials.json
@@ -377,6 +388,12 @@ If **AWS_SECRETS_LOCAL_DIR** is specified and the temporary file doesn't exist, 
 
 This solution simplifies running multiple test sequences without worrying about refreshing the role or secret access within the limited session time frame.
 
+The local files hold your secrets in clear text:
+
+- They are written readable by your user only (mode `0600`, folder `0700`).
+- Add the folder to your `.gitignore`, or set an absolute `AWS_SECRETS_LOCAL_DIR` outside the repository.
+- When `secretName` is a full ARN, the file is named after the secret name with its random suffix, for example `my-secret-AbCdEf.json`.
+
 See [here](#overwrite-environment-variables-when-running-on-a-different-machine-or-on-ci) to understand how to use different behavior on CI.
 
 ```json
@@ -469,16 +486,18 @@ Starting plugin: cypress-aws-secrets-manager
 
 Starting plugin: cypress-aws-secrets-manager
 
-"AWS_SECRET_MANAGER_CONFIG" object MUST contain these mandatory properties: secretName, region
 ConfigurationError!
+The object MUST contain these mandatory properties: secretName,region
 
-Passed: [
- "profile": "AWS_PROFILE_NAME"
-]
+Passed keys: ["profile"]
+
 Missing: [
  "secretName",
  "region"
 ]
+
+⚠️  Incorrect plugin configuration!
+ERROR: The object MUST contain these mandatory properties: secretName,region
 
 ====================================================================================================
 ```
@@ -582,6 +601,10 @@ When working with AWS, particularly in environments like development and testing
 
 **Note**: **Make sure to add your specific credentials and configuration inside `aws_authenticate.sh`.**
 
+Copy both scripts of a pair into the same folder of your repository and commit them: `aws_authenticate.sh` runs the script next to it and downloads nothing at run time. Read them before the first run, because they run with your AWS credentials. Run them with `bash`, not `sh`.
+
+**Warning**: the `credentials` method of the assume-role script rewrites `~/.aws/credentials` with only the `[default]` profile. Back the file up, or choose the `export` method.
+
 ### AWS SSO (Single Sign-On)
 
 If your organization uses AWS SSO, you can utilize the following scripts to handle authentication seamlessly:
@@ -613,8 +636,8 @@ To streamline your workflow, you can create scripts in your `package.json` file 
 // package.json
 {
   "scripts": {
-    "cy:open": "sh aws_authenticate $ENV \"npx cypress open\"",
-    "cy:run": "sh aws_authenticate $ENV \"npx cypress run\""
+    "cy:open": "bash aws_authenticate.sh $ENV \"npx cypress open\"",
+    "cy:run": "bash aws_authenticate.sh $ENV \"npx cypress run\""
   }
 }
 ```
