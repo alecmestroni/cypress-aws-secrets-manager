@@ -33,8 +33,8 @@
   },
   "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager#readme",
   "dependencies": {
-    "@aws-sdk/client-secrets-manager": "^3.637.0",
-    "@aws-sdk/credential-providers": "^3.637.0",
+    "@aws-sdk/client-secrets-manager": "^3.1178.0",
+    "@aws-sdk/credential-providers": "^3.1178.0",
     "chalk": "^4.1.2",
     "number-to-words": "^1.2.4"
   },
