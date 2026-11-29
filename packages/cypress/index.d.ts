@@ -1,4 +1,4 @@
-import type { UpdateSecretCommandOutput } from '@aws-sdk/client-secrets-manager'
+import type { UpdateSecretCommandOutput } from 'aws-secrets-manager-core'
 
 export type AwsSsoStrategy = 'profile' | 'default' | 'unset' | 'credentials' | 'multi'
 

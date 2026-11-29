@@ -1,122 +1,141 @@
-const { getSecretFromAWS } = require('../../src/index')
-const fs = require('fs')
-const path = require('path')
-const { createFilePath, updateEnvWithSecrets, getLocalSecrets, checkOnMandatoryKeys, getAwsSecrets, writeSecretsToFile } = require('../../src/utils')
+// The plugin maps config.env onto the core options. The core is mocked here.
+jest.mock('aws-secrets-manager-core', () => ({
+  ...jest.requireActual('aws-secrets-manager-core'),
+  loadSecrets: jest.fn(),
+  updateSecret: jest.fn()
+}))
 
-const env = {
-  AWS_SSO_STRATEGY: 'unset',
-  AWS_SECRETS_LOCAL_DIR: 'aws-secrets',
-  AWS_SECRET_MANAGER_CONFIG: {
-    secretName: 'test-secret',
-    region: 'us-west-2'
-  }
-}
+const core = require('aws-secrets-manager-core')
+const { getSecretFromAWS, updateSecret } = require('../../src/index')
+const registerTasks = require('../../src/tasks')
+
+const config = { secretName: 'test-secret', region: 'us-west-2' }
 const directory = '/some/directory'
-const filePath = path.join(env.AWS_SECRETS_LOCAL_DIR, env.AWS_SECRET_MANAGER_CONFIG.secretName + '.json')
-const fullFilePath = path.join(directory, filePath)
-const localSecret = { key: 'localSecretValue' }
-const remoteSecret = { key: 'remoteSecret' }
 
-jest.mock('fs', () => ({
-  existsSync: jest.fn(),
-  writeFileSync: jest.fn(),
-  mkdirSync: jest.fn(),
-  promises: {
-    access: jest.fn()
+let output
+
+beforeEach(() => {
+  jest.clearAllMocks()
+  output = []
+  for (const method of ['log', 'warn', 'error']) {
+    jest.spyOn(console, method).mockImplementation((...args) => output.push(args.join(' ')))
   }
-}))
+})
 
-jest.mock('../../src/utils', () => ({
-  ...jest.requireActual('../../src/utils'),
-  getLocalSecrets: jest.fn().mockReturnValue(localSecret),
-  getAwsSecrets: jest.fn().mockResolvedValue(remoteSecret),
-  writeSecretsToFile: jest.fn()
-}))
+afterEach(() => jest.restoreAllMocks())
 
 describe('getSecretFromAWS', () => {
-  beforeEach(() => {
-    jest.clearAllMocks()
+  it('returns env as it is and warns when the config is missing', async () => {
+    const env = { AWS_SSO_STRATEGY: 'unset' }
+
+    await expect(getSecretFromAWS(env, directory)).resolves.toBe(env)
+
+    expect(output.join('\n')).toContain('Continuing without secrets!')
+    expect(core.loadSecrets).not.toHaveBeenCalled()
   })
 
-  describe('when mandatory properties are missing', () => {
-    it('AWS_SECRET_MANAGER_CONFIG: should return env and log a warn', async () => {
-      const newEnv = { ...env }
-      delete newEnv.AWS_SECRET_MANAGER_CONFIG
-      jest.spyOn(global.console, 'warn').mockImplementation(() => {})
-
-      const result = await getSecretFromAWS(newEnv, directory)
-
-      expect(result).toEqual(newEnv)
-      expect(console.warn).toHaveBeenCalled()
-      expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Continuing without secrets!'))
-    })
-
-    it('AWS_SECRET_MANAGER_CONFIG.secretName: should throw an error', async () => {
-      const newEnv = { ...env, AWS_SECRET_MANAGER_CONFIG: { region: 'us-west-2' } }
-      await expect(getSecretFromAWS(newEnv, directory)).rejects.toThrow('The object MUST contain these mandatory properties: secretName,region')
-    })
-
-    it('AWS_SECRET_MANAGER_CONFIG.region: should throw an error', async () => {
-      const newEnv = { ...env, AWS_SECRET_MANAGER_CONFIG: { secretName: 'secretName' } }
-      await expect(getSecretFromAWS(newEnv, directory)).rejects.toThrow('The object MUST contain these mandatory properties: secretName,region')
-    })
+  it.each([[{ region: 'us-west-2' }], [{ secretName: 'secretName' }]])('throws when %p misses a mandatory key', async (partial) => {
+    await expect(getSecretFromAWS({ AWS_SECRET_MANAGER_CONFIG: partial }, directory)).rejects.toThrow(
+      'The object MUST contain these mandatory properties: secretName,region'
+    )
+    expect(core.loadSecrets).not.toHaveBeenCalled()
   })
 
-  describe('when AWS_SECRETS_LOCAL_DIR is provided', () => {
-    it('should return local secrets if file exists', async () => {
-      fs.existsSync.mockReturnValue(true)
-      const result = await getSecretFromAWS(env, directory)
+  it('maps every setting onto the core options', async () => {
+    core.loadSecrets.mockResolvedValue({})
+    const fullConfig = { ...config, profile: 'p', kmsKeyId: 'k', pathToCredentials: 'creds.json', extra: 'ignored' }
 
-      expect(fs.existsSync).toHaveBeenCalledWith(fullFilePath)
-      expect(getLocalSecrets).toHaveBeenCalledWith(fullFilePath)
-      expect(result).toEqual({ ...env, ...localSecret })
-    })
+    await getSecretFromAWS(
+      { AWS_SSO_STRATEGY: 'credentials', AWS_SECRETS_LOCAL_DIR: 'aws-secrets', ENV_LOG_MODE: 'silent', AWS_SECRET_MANAGER_CONFIG: fullConfig },
+      directory
+    )
 
-    it("should console a warning and fetch secrets from AWS if file doesn't exists", async () => {
-      fs.existsSync.mockReturnValue(false)
-      const logSpy = jest.spyOn(global.console, 'log').mockImplementation(() => {})
-
-      const result = await getSecretFromAWS(env, directory)
-
-      expect(logSpy.mock.calls).toHaveLength(8)
-      const lastCallArg = logSpy.mock.calls[3][0]
-      expect(lastCallArg).toEqual(expect.stringContaining('Trying to fetch secrets from AWS Secrets Manager...'))
-      expect(fs.existsSync).toHaveBeenCalledWith(fullFilePath)
-      expect(getAwsSecrets).toHaveBeenCalledWith(expect.any(String), env.AWS_SECRET_MANAGER_CONFIG, directory)
-      expect(result).toEqual({ ...env, ...remoteSecret })
-    })
-
-    it('should write secrets to file', async () => {
-      await getSecretFromAWS(env, directory)
-
-      expect(writeSecretsToFile).toHaveBeenCalledWith(fullFilePath, remoteSecret)
-      expect(console.log).toHaveBeenCalledWith(expect.stringContaining(`Secrets saved locally in:`))
+    expect(core.loadSecrets).toHaveBeenCalledWith({
+      secretName: 'test-secret',
+      region: 'us-west-2',
+      profile: 'p',
+      kmsKeyId: 'k',
+      pathToCredentials: 'creds.json',
+      strategy: 'credentials',
+      localDir: 'aws-secrets',
+      baseDir: directory,
+      silent: true
     })
   })
 
-  describe('when AWS_SECRETS_LOCAL_DIR is not provided', () => {
-    let newEnv = { ...env }
-    delete newEnv.AWS_SECRETS_LOCAL_DIR
+  it('defaults to the multi strategy and to the working directory', async () => {
+    core.loadSecrets.mockResolvedValue({})
 
-    it('should not write secrets to file', async () => {
-      await getSecretFromAWS(newEnv, directory)
+    await getSecretFromAWS({ AWS_SECRET_MANAGER_CONFIG: config })
 
-      expect(writeSecretsToFile).not.toHaveBeenCalled()
-    })
+    expect(core.loadSecrets).toHaveBeenCalledWith(expect.objectContaining({ strategy: 'multi', baseDir: process.cwd(), silent: false }))
+  })
 
-    it('should fetch secrets from AWS', async () => {
-      const result = await getSecretFromAWS(newEnv, directory)
+  it('prefers awsSecretsManagerConfig when both spellings are set', async () => {
+    core.loadSecrets.mockResolvedValue({})
 
-      expect(fs.existsSync).not.toHaveBeenCalled()
-      expect(getAwsSecrets).toHaveBeenCalledWith(expect.any(String), newEnv.AWS_SECRET_MANAGER_CONFIG, directory)
-      expect(result).toEqual({ ...newEnv, ...remoteSecret })
-    })
+    await getSecretFromAWS({ awsSecretsManagerConfig: config, AWS_SECRET_MANAGER_CONFIG: { ...config, secretName: 'other' } }, directory)
 
-    it('should throw an error if there is an issue fetching AWS secrets', async () => {
-      jest.spyOn(global.console, 'error').mockImplementation(() => {})
-      getAwsSecrets.mockRejectedValue(new Error('AWS error'))
+    expect(core.loadSecrets).toHaveBeenCalledWith(expect.objectContaining({ secretName: 'test-secret' }))
+  })
 
-      await expect(getSecretFromAWS(newEnv, directory)).rejects.toThrow('Uncaught error loading secrets: AWS error')
-    })
+  it('returns env merged with the secret, and the secret wins', async () => {
+    core.loadSecrets.mockResolvedValue({ key: 'remote', other: 'x' })
+    const env = { key: 'old', keep: 'yes', AWS_SECRET_MANAGER_CONFIG: config }
+
+    await expect(getSecretFromAWS(env, directory)).resolves.toEqual({ ...env, key: 'remote', other: 'x' })
+  })
+
+  it('wraps a core failure, and logs it', async () => {
+    core.loadSecrets.mockRejectedValue(new Error('AWS error'))
+
+    await expect(getSecretFromAWS({ AWS_SECRET_MANAGER_CONFIG: config }, directory)).rejects.toThrow('Uncaught error loading secrets: AWS error')
+    expect(output.join('\n')).toContain('AWS error')
+  })
+
+  it('prints the start banner, also in silent mode', async () => {
+    core.loadSecrets.mockResolvedValue({})
+
+    await getSecretFromAWS({ ENV_LOG_MODE: 'silent', AWS_SECRET_MANAGER_CONFIG: config }, directory)
+
+    expect(output.join('\n')).toContain('Starting plugin: ')
+  })
+})
+
+describe('updateSecret', () => {
+  it('throws when the config is missing', async () => {
+    await expect(updateSecret({}, { a: '1' }, directory)).rejects.toThrow('Missing awsSecretsManagerConfig in env variables')
+    expect(core.updateSecret).not.toHaveBeenCalled()
+  })
+
+  it.each([[null], [['x']], ['x'], [1]])('refuses %p as secretValue', async (secretValue) => {
+    await expect(updateSecret({ AWS_SECRET_MANAGER_CONFIG: config }, secretValue, directory)).rejects.toThrow(
+      'secretValue must be an object of key/value pairs'
+    )
+    expect(core.updateSecret).not.toHaveBeenCalled()
+  })
+
+  it('passes the mapped options and the values to the core, and returns its result', async () => {
+    core.updateSecret.mockResolvedValue({ Name: 'test-secret' })
+
+    const result = await updateSecret({ AWS_SSO_STRATEGY: 'unset', AWS_SECRET_MANAGER_CONFIG: config }, { a: '1' }, directory)
+
+    expect(result).toEqual({ Name: 'test-secret' })
+    expect(core.updateSecret).toHaveBeenCalledWith(expect.objectContaining({ ...config, strategy: 'unset', baseDir: directory }), { a: '1' })
+  })
+})
+
+describe('tasks', () => {
+  it('registers updateSecret, with config.env and config.projectRoot', async () => {
+    core.updateSecret.mockResolvedValue({ Name: 'test-secret' })
+    const on = jest.fn()
+    const env = { AWS_SECRET_MANAGER_CONFIG: config }
+
+    registerTasks(on, { env, projectRoot: directory })
+    const [[event, tasks]] = on.mock.calls
+
+    expect(event).toBe('task')
+    await expect(tasks.updateSecret({ a: '1' })).resolves.toEqual({ Name: 'test-secret' })
+    expect(core.updateSecret).toHaveBeenCalledWith(expect.objectContaining({ baseDir: directory }), { a: '1' })
   })
 })

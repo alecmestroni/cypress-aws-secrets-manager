@@ -1,4 +1,4 @@
-const { updateSecret } = require('./utils')
+const { updateSecret } = require('./index')
 
 // projectRoot is the folder of cypress.config.js: the base for pathToCredentials and AWS_SECRETS_LOCAL_DIR.
 module.exports = (on, config) => {

@@ -12,11 +12,12 @@
     "src/"
   ],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "jest"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git"
+    "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git",
+    "directory": "packages/cypress"
   },
   "keywords": [
     "aws",
@@ -31,14 +32,18 @@
   "bugs": {
     "url": "https://github.com/alecmestroni/cypress-aws-secrets-manager/issues"
   },
-  "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager#readme",
+  "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/cypress#readme",
   "dependencies": {
-    "@aws-sdk/client-secrets-manager": "^3.1178.0",
-    "@aws-sdk/credential-providers": "^3.1178.0",
-    "chalk": "^4.1.2",
-    "number-to-words": "^1.2.4"
+    "aws-secrets-manager-core": "^3.0.0",
+    "chalk": "^4.1.2"
   },
-  "devDependencies": {
-    "typescript": "^5.2.2"
+  "engines": {
+    "node": ">=20"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "<rootDir>/test/jest/**/*.test.js"
+    ]
   }
 }

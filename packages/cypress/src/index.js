@@ -1,74 +1,58 @@
-// index.js
-const path = require("path")
-const fs = require("fs")
-const {
-  createFilePath,
-  updateEnvWithSecrets,
-  getLocalSecrets,
-  checkOnMandatoryKeys,
-  getAwsSecrets,
-  writeSecretsToFile,
-  logSecrets,
-  updateSecret,
-} = require("./utils")
-const { setSilentMode } = require("./config")
-const chalk = require("chalk")
-const { log, info, warn, error } = require("./logger.js")
+const chalk = require('chalk')
+const core = require('aws-secrets-manager-core')
 
-const separator = "\n" + "=".repeat(100) + "\n"
-const MANDATORY_KEYS = ["secretName", "region"]
+const MANDATORY_KEYS = ['secretName', 'region']
+
+const readConfig = (env) => env?.awsSecretsManagerConfig ?? env?.AWS_SECRET_MANAGER_CONFIG
+
+// Cypress keeps the settings in config.env. The core takes one options object.
+function toCoreOptions(env, config, directory) {
+  const { secretName, region, profile, kmsKeyId, pathToCredentials } = config
+  return {
+    secretName,
+    region,
+    profile,
+    kmsKeyId,
+    pathToCredentials,
+    strategy: env.AWS_SSO_STRATEGY ?? 'multi',
+    localDir: env.AWS_SECRETS_LOCAL_DIR,
+    baseDir: directory ?? process.cwd(),
+    silent: env.ENV_LOG_MODE === 'silent'
+  }
+}
 
 async function getSecretFromAWS(env, directory) {
-  setSilentMode(env.ENV_LOG_MODE === "silent")
+  const log = core.createLogger({ silent: env.ENV_LOG_MODE === 'silent' })
+  log.log(core.separator)
+  log.log('Starting plugin: ' + chalk.green('cypress-aws-secrets-manager\n'))
 
-  const strategy = env.AWS_SSO_STRATEGY ?? "multi"
-  const awsSecretsManagerConfig = env.awsSecretsManagerConfig ?? env.AWS_SECRET_MANAGER_CONFIG
-
-  log(separator)
-  log("Starting plugin: " + chalk.green("cypress-aws-secrets-manager\n"))
-
-  if (!awsSecretsManagerConfig) {
-    warn("⚠️  Missing awsSecretsManagerConfig in env variables. Continuing without secrets!")
+  const config = readConfig(env)
+  if (!config) {
+    log.warn('⚠️  Missing awsSecretsManagerConfig in env variables. Continuing without secrets!')
     return env
   }
-
-  checkOnMandatoryKeys(awsSecretsManagerConfig, MANDATORY_KEYS)
-  const secretName = awsSecretsManagerConfig.secretName
-  const localDir = env.AWS_SECRETS_LOCAL_DIR
+  // Checked here, so the log lists the keys of the Cypress config object.
+  core.checkOnMandatoryKeys(config, MANDATORY_KEYS, log)
 
   try {
-    if (localDir) {
-      const tempFilePath = createFilePath(localDir, secretName)
-      const jsonFilePath = path.resolve(directory ?? process.cwd(), tempFilePath)
-      info(`Extracting local configurations from: "${jsonFilePath}"\n`)
-      if (fs.existsSync(jsonFilePath)) {
-        const secrets = getLocalSecrets(jsonFilePath)
-        env = updateEnvWithSecrets(env, secrets, tempFilePath)
-        logSecrets(secrets, tempFilePath)
-        return env
-      } else {
-        warn(`⚠️ Warning loading secrets: Local file not found. Trying to fetch from AWS Secrets Manager...`)
-        info("Trying to fetch secrets from AWS Secrets Manager...")
-        info(separator)
-      }
-    }
-
-    const secrets = await getAwsSecrets(strategy, awsSecretsManagerConfig, directory)
-    env = updateEnvWithSecrets(env, secrets, secretName)
-    logSecrets(secrets, secretName)
-
-    if (localDir) {
-      const tempFilePath = createFilePath(localDir, secretName)
-      const jsonFilePath = path.resolve(directory ?? process.cwd(), tempFilePath)
-      writeSecretsToFile(jsonFilePath, secrets)
-      info(`\n√ Secrets saved locally in: "${jsonFilePath}"`)
-    }
+    const secrets = await core.loadSecrets(toCoreOptions(env, config, directory))
+    return { ...env, ...secrets }
   } catch (err) {
-    error(`⚠️  ${err.message}`)
+    log.error(`⚠️  ${err.message}`)
     throw new Error(`Uncaught error loading secrets: ${err.message}`)
   }
+}
 
-  return env
+async function updateSecret(env, secretValue, directory) {
+  const config = readConfig(env)
+  if (!config) {
+    throw new Error('Missing awsSecretsManagerConfig in env variables: cannot update the secret')
+  }
+  core.checkOnMandatoryKeys(config, MANDATORY_KEYS, core.createLogger({ silent: env.ENV_LOG_MODE === 'silent' }))
+  if (!core.isPlainObject(secretValue)) {
+    throw new Error('secretValue must be an object of key/value pairs')
+  }
+  return core.updateSecret(toCoreOptions(env, config, directory), secretValue)
 }
 
 module.exports = { getSecretFromAWS, updateSecret }

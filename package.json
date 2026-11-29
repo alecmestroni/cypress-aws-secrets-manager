@@ -10,5 +10,18 @@
     "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git"
   },
   "author": "alec-js",
-  "license": "MIT"
+  "license": "MIT",
+  "scripts": {
+    "test": "jest"
+  },
+  "devDependencies": {
+    "aws-sdk-client-mock": "^4.1.0",
+    "jest": "^29.7.0",
+    "typescript": "^5.2.2"
+  },
+  "jest": {
+    "projects": [
+      "<rootDir>/packages/*"
+    ]
+  }
 }
