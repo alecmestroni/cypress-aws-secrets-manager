@@ -1,0 +1,63 @@
+{
+  "name": "playwright-aws-secrets-manager",
+  "version": "0.1.0",
+  "description": "Playwright | Load an AWS Secrets Manager secret into process.env and a worker fixture, once, before any worker starts.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./global-setup": {
+      "types": "./global-setup.d.ts",
+      "default": "./global-setup.js"
+    },
+    "./test": {
+      "types": "./test.d.ts",
+      "default": "./test.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "global-setup.js",
+    "global-setup.d.ts",
+    "test.js",
+    "test.d.ts"
+  ],
+  "scripts": {
+    "test": "jest"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "<rootDir>/test/**/*.test.js"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git",
+    "directory": "packages/playwright"
+  },
+  "keywords": [
+    "aws",
+    "playwright",
+    "secret",
+    "secretsmanager",
+    "aws-secrets-manager",
+    "env"
+  ],
+  "author": "alec-js",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "aws-secrets-manager-core": "^3.0.0"
+  },
+  "peerDependencies": {
+    "@playwright/test": ">=1.40.0"
+  }
+}
