@@ -12,7 +12,8 @@
   "author": "alec-js",
   "license": "MIT",
   "scripts": {
-    "test": "jest"
+    "test": "jest",
+    "e2e": "bash e2e/run.sh"
   },
   "devDependencies": {
     "aws-sdk-client-mock": "^4.1.0",

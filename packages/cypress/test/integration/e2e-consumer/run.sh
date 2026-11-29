@@ -5,6 +5,9 @@
 set -u -o pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../../.." && pwd)"
+# The packing, install and guard helpers are shared with the offline e2e in the repository root.
+# shellcheck source=../../../../../e2e/lib.sh
+source "$REPO/../../e2e/lib.sh"
 PROFILE="${AWS_IT_PROFILE:-}"
 REGION="${AWS_IT_REGION:-eu-west-2}"
 if [ -z "$PROFILE" ]; then
@@ -38,14 +41,16 @@ cleanup() {
 trap cleanup EXIT
 cp -R "$HERE/cypress" "$HERE/cypress.config.js" "$WORK/"
 cd "$WORK" || exit 1
-printf '{ "name": "casm-e2e-consumer", "version": "0.0.0", "private": true }\n' >package.json
 
-echo "== 1. pack the working tree and install the tarball in a fresh project"
-(cd "$REPO" && npm pack --pack-destination "$WORK" >/dev/null 2>&1) || { echo "npm pack failed"; exit 1; }
-TGZ=$(ls ./*.tgz)
-echo "tarball $TGZ holds: $(tar tzf "$TGZ" | sed 's|^package/||' | sort | tr '\n' ' ')"
-npm install --no-audit --no-fund "$TGZ" "cypress@$CYPRESS_VERSION" >install.log 2>&1 || { echo "npm install failed"; tail -20 install.log; exit 1; }
+echo "== 1. pack the core and the plugin, install them in a fresh project"
+CORE_TGZ=$(e2e_pack "$REPO/../core" "$WORK/tarballs") || { echo "npm pack failed for the core"; exit 1; }
+TGZ=$(e2e_pack "$REPO" "$WORK/tarballs") || { echo "npm pack failed for the plugin"; exit 1; }
+echo "tarball $(basename "$TGZ") holds: $(tar tzf "$TGZ" | sed 's|^package/||' | sort | tr '\n' ' ')"
+# The core is a direct dependency with an override, so the registry never provides it. The guard checks the lockfile.
+e2e_write_consumer "$WORK" "$CORE_TGZ" cypress-aws-secrets-manager "$TGZ" "cypress@$CYPRESS_VERSION" || exit 1
+e2e_install "$WORK" aws-secrets-manager-core cypress-aws-secrets-manager || exit 1
 echo "installed: cypress-aws-secrets-manager $(node -p "require('cypress-aws-secrets-manager/package.json').version")," \
+  "core $(node -p "require('aws-secrets-manager-core/package.json').version")," \
   "SDK $(node -p "require('@aws-sdk/client-secrets-manager/package.json').version"), Cypress $CYPRESS_VERSION"
 
 echo "== 2. create the throwaway secret"

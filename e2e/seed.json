@@ -1,0 +1,5 @@
+{
+  "e2e/cypress": { "username": "e2e-user", "password": "e2e-fake-password" },
+  "e2e/mocha": { "E2E_USER": "mocha-user", "E2E_TOKEN": "mocha-fake-token" },
+  "e2e/playwright": { "E2E_USER": "pw-user", "E2E_TOKEN": "pw-fake-token" }
+}
