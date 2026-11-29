@@ -4,7 +4,7 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const shDir = path.join(__dirname, '..', '..', 'sh')
+const shDir = path.join(__dirname, '..', '..', '..', '..', 'sh')
 // The SSO caller as users copied it up to 2.3.4: it downloads aws_sso.sh from main at every run.
 const oldSsoCaller = path.join(__dirname, 'fixtures', 'sso_aws_authenticate.2.3.4.sh')
 const describePosix = process.platform === 'win32' ? describe.skip : describe

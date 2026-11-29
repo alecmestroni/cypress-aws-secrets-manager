@@ -30,10 +30,10 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: cd test && npm ci
-      - run: cd test && npm install --no-save cypress@${{ matrix.cypress }}
-      - run: cd test && npm run cy:run
-      - run: cd test && npx jest
+      - run: cd packages/cypress/test && npm ci
+      - run: cd packages/cypress/test && npm install --no-save cypress@${{ matrix.cypress }}
+      - run: cd packages/cypress/test && npm run cy:run
+      - run: cd packages/cypress/test && npx jest
   publish-gpr:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
@@ -55,6 +55,7 @@ jobs:
       # A merge without a version bump is not a release: skip it instead of failing on npm.
       - name: Publish a new version only
         run: |
+          cd packages/cypress
           name=$(node -p "require('./package.json').name")
           version=$(node -p "require('./package.json').version")
           # Compare what npm prints, not its exit code: only an exact match means the version is out.
