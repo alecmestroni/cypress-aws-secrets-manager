@@ -1,6 +1,6 @@
 {
   "name": "playwright-aws-secrets-manager",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Playwright | Load an AWS Secrets Manager secret into process.env and a worker fixture, once, before any worker starts.",
   "main": "index.js",
   "types": "index.d.ts",
@@ -41,6 +41,10 @@
     "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git",
     "directory": "packages/playwright"
   },
+  "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/playwright#readme",
+  "bugs": {
+    "url": "https://github.com/alecmestroni/cypress-aws-secrets-manager/issues"
+  },
   "keywords": [
     "aws",
     "playwright",
@@ -55,7 +59,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "aws-secrets-manager-core": "^3.0.0"
+    "aws-secrets-manager-core": "^1.0.0"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.40.0"

@@ -27,7 +27,7 @@ e2e_pack() {
 }
 
 # Writes the consumer package.json: our tarballs as direct dependencies, plus an override on the core.
-# Why: the wrapper asks for ^3.0.0, and the override stops that range from reaching the registry.
+# Why: the wrapper asks for a range of the core, and the override stops that range from reaching the registry.
 # Usage: e2e_write_consumer <dir> <core tarball> <wrapper name> <wrapper tarball> [<name@range> ...]
 e2e_write_consumer() {
   local dir="$1" core_tgz="$2" wrapper="$3" wrapper_tgz="$4"
