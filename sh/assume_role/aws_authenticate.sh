@@ -4,7 +4,7 @@
 # This script configures the necessary environment variables for AWS authentication
 # based on the specified environment argument. It uses the
 # ---------------------    aws_assume_role.sh    ---------------------
-# script, which is downloaded at runtime, to assume a role in the target AWS account via the AWS CLI.
+# script, which must sit next to this file, to assume a role in the target AWS account via the AWS CLI.
 #
 # Usage:
 # Execute the script with the following command:
@@ -26,7 +26,7 @@
 # - Array of valid user prefixes
 USER_IDENTIFIER_PREFIX=("XXX" "YYY" "ZZZ")
 # - Array of valid user suffixes
-USER_IDENTIFIER_PREFIX=("@google.com" "@apple.com" "@microsoft.com")
+# USER_IDENTIFIER_SUFFIX=("@google.com" "@apple.com" "@microsoft.com")
 
 # Define constants for AWS profiles and account IDs
 ROLE_NAME=""
@@ -39,12 +39,15 @@ ACCOUNT_ID_PROD=""
 AWS_PROFILE_LOCAL=""
 ACCOUNT_ID_LOCAL=""
 AWS_USER_ID_FILE_NAME="aws_user_identifier.json"
-DIR="$(dirname "${BASH_SOURCE[0]}")"
 
-# Source the AWS assume role script from a remote URL
-curl -s -o $(dirname "${BASH_SOURCE[0]}")/aws_assume_role.sh https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh/assume_role/aws_assume_role.sh
+# The login script is a local copy. A script downloaded at every run executes whatever
+# the remote branch holds at that moment, with your AWS credentials in reach.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ ! -f "$SCRIPT_DIR/aws_assume_role.sh" ]]; then
+    echo "❌ aws_assume_role.sh not found next to aws_authenticate.sh: copy both scripts into the same folder."
+    exit 1
+fi
+source "$SCRIPT_DIR/aws_assume_role.sh" "$1" || exit 1
 
-source "$(dirname "${BASH_SOURCE[0]}")/aws_assume_role.sh"
-
-# Then you can xecute the command with AWS credentials
+# Then you can execute the command with AWS credentials
 $2

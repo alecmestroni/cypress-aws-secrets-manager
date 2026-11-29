@@ -72,8 +72,11 @@ function check_required_variables {
 
 # Function to set the environment variables based on the input argument
 function set_environment {
-    AWS_PROFILE=$(eval echo "\$AWS_PROFILE_${ENV}")
-    ACCOUNT_ID=$(eval echo "\$ACCOUNT_ID_${ENV}")
+    # Indirect expansion, not eval: the environment name comes from the command line.
+    local profile_var="AWS_PROFILE_${ENV}"
+    local account_var="ACCOUNT_ID_${ENV}"
+    AWS_PROFILE="${!profile_var}"
+    ACCOUNT_ID="${!account_var}"
 
     return 0
 }
@@ -516,8 +519,9 @@ function valid_credentials {
     if [[ "$AWS_METHOD" == 'credentials' ]]; then
         # Check if all required AWS credentials exist in ~/.aws/credentials
         if grep -q "\[default\]" ~/.aws/credentials && grep -q "aws_access_key_id = " ~/.aws/credentials && grep -q "aws_secret_access_key = " ~/.aws/credentials && grep -q "aws_session_token = " ~/.aws/credentials && grep -q "aws_credentials_expiration = " ~/.aws/credentials && grep -q "aws_account_id = " ~/.aws/credentials; then
-            AWS_CREDENTIALS_EXPIRATION=$(grep -oP 'aws_credentials_expiration = \K\d+' ~/.aws/credentials)
-            AWS_ACCOUNT_ID=$(grep -oP 'aws_account_id = \K\d+' ~/.aws/credentials)
+            # sed, not grep -P: macOS grep has no Perl regex, so the check always failed there.
+            AWS_CREDENTIALS_EXPIRATION=$(sed -n 's/^aws_credentials_expiration = \([0-9][0-9]*\).*/\1/p' ~/.aws/credentials | head -1)
+            AWS_ACCOUNT_ID=$(sed -n 's/^aws_account_id = \([0-9][0-9]*\).*/\1/p' ~/.aws/credentials | head -1)
         else
             printf "\n"
             log_error "Missing AWS credentials in file."

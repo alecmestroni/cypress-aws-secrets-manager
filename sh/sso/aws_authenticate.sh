@@ -3,8 +3,8 @@
 # AWS Authentication Script
 # This script configures the necessary environment variables for AWS authentication
 # based on the specified environment argument. It uses the
-# ---------------------    aws_soo.sh    ---------------------
-# script, which is downloaded at runtime, to SSO in the target AWS account via the AWS CLI.
+# ---------------------    aws_sso.sh    ---------------------
+# script, which must sit next to this file, to SSO in the target AWS account via the AWS CLI.
 #
 # Usage:
 # Execute the script with the following command:
@@ -29,10 +29,14 @@ ACCOUNT_ID_PROD=""
 AWS_PROFILE_LOCAL=""
 ACCOUNT_ID_LOCAL=""
 
-# Source the AWS assume role script from a remote URL
-curl -s -o $(dirname "${BASH_SOURCE[0]}")/aws_assume_role.sh https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh/sso/aws_sso.sh
+# The login script is a local copy. A script downloaded at every run executes whatever
+# the remote branch holds at that moment, with your AWS credentials in reach.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ ! -f "$SCRIPT_DIR/aws_sso.sh" ]]; then
+    echo "❌ aws_sso.sh not found next to aws_authenticate.sh: copy both scripts into the same folder."
+    exit 1
+fi
+source "$SCRIPT_DIR/aws_sso.sh" "$1" || exit 1
 
-source "$(dirname "${BASH_SOURCE[0]}")/aws_assume_role.sh"
-
-# Then you can xecute the command with AWS credentials
+# Then you can execute the command with AWS credentials
 $2
