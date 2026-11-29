@@ -60,3 +60,42 @@ export function isPlainObject(value: unknown): value is Record<string, unknown>
 export const separator: string
 
 export const STRATEGIES: readonly Strategy[]
+
+/** The names of the configuration files, in the order they are tried. */
+export const CONFIG_FILES: readonly string[]
+
+/** Environment variable name -> option name. */
+export const ENV_OPTIONS: Readonly<Record<string, keyof CoreOptions>>
+
+/** The variable that holds the whole secret as JSON, for the child processes. */
+export const JSON_VARIABLE: 'AWS_SECRETS_JSON'
+
+export interface ResolveEnvironment {
+  /** Default process.env. */
+  env?: Record<string, string | undefined>
+}
+
+/**
+ * Merges the configuration file, the options passed in code and the environment, in that order.
+ * Validates secretName, region and strategy. baseDir becomes absolute.
+ */
+export function resolveOptions(options?: Partial<CoreOptions>, environment?: ResolveEnvironment): Promise<CoreOptions>
+
+export interface PublishOptions extends ResolveEnvironment {
+  /** Replace variables that someone else set. Default false. */
+  override?: boolean
+}
+
+/**
+ * Puts the string values in the environment and the whole secret in AWS_SECRETS_JSON.
+ * Returns the names of the skipped keys: invalid names, and variables that already exist.
+ */
+export function publishToEnv(secrets: Secrets, options?: PublishOptions): string[]
+
+/** The secrets of this process, else the parsed AWS_SECRETS_JSON, else undefined. */
+export function readSecrets(environment?: ResolveEnvironment): Secrets | undefined
+
+export function hasSecrets(environment?: ResolveEnvironment): boolean
+
+/** Test helper: forgets the memory and the keys written. */
+export function resetEnvState(): void

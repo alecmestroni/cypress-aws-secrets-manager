@@ -29,7 +29,23 @@ const awsError = (name, message) => Object.assign(new Error(message), { name })
 describe('public API', () => {
   it('exports what index.d.ts declares', () => {
     expect(Object.keys(core).sort()).toEqual(
-      ['STRATEGIES', 'checkOnMandatoryKeys', 'createLogger', 'isPlainObject', 'loadSecrets', 'separator', 'updateSecret'].sort()
+      [
+        'CONFIG_FILES',
+        'ENV_OPTIONS',
+        'JSON_VARIABLE',
+        'STRATEGIES',
+        'checkOnMandatoryKeys',
+        'createLogger',
+        'hasSecrets',
+        'isPlainObject',
+        'loadSecrets',
+        'publishToEnv',
+        'readSecrets',
+        'resetEnvState',
+        'resolveOptions',
+        'separator',
+        'updateSecret'
+      ].sort()
     )
     expect(core.STRATEGIES).toEqual(['profile', 'default', 'unset', 'credentials', 'multi'])
   })
