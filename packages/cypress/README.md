@@ -16,9 +16,10 @@ Managing secrets securely and efficiently is crucial for any application. This p
 
 ## Table of Contents
 
-- [Main Changes From V1](#main-changes)
+- [Upgrading to Version 3](#upgrading-to-version-3)
+- [Main Changes From V1](#main-changes-from-v1)
   - [Library Import in `setupNodeEvents`](#library-import-in-setupnodeevents)
-  - [Storing `AWS_SECRET_MANAGER_CONFIG`](#storing-AWS_SECRET_MANAGER_CONFIG)
+  - [Storing `AWS_SECRET_MANAGER_CONFIG`](#storing-aws_secret_manager_config)
 - [Installation](#installation)
 - [Cypress compatibility](#cypress-compatibility)
 - [Prerequisites](#prerequisites)
@@ -42,9 +43,14 @@ Managing secrets securely and efficiently is crucial for any application. This p
   - [AWS IAM](#aws-iam-assume-role)
 - [THE JOB IS DONE](#the-job-is-done)
 
-## Upgrading to Version 2
+## Upgrading to Version 3
 
-This is version 2 of the library, which includes significant performance improvements and several changes. Please update your configuration according to the new instructions provided below to avoid any issues. See [Main Changes](#main-changes-from-v1) for more details.
+Version 3 moves the AWS logic into [`aws-secrets-manager-core`](https://www.npmjs.com/package/aws-secrets-manager-core), which this plugin installs for you. Your `cypress.config.js`, the functions, the `updateSecret` task and the environment variables stay the same. Two things change:
+
+- Node 20 or later.
+- The login scripts ship in `aws-secrets-manager-core`, and `aws_authenticate.sh` no longer downloads anything. A copy of `aws_authenticate.sh` made up to 2.3.4 stops with the migration steps.
+
+Read [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md) for the steps, and the [changelog](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/CHANGELOG.md) for the fixes. The same secrets are now also available for [Mocha](https://www.npmjs.com/package/mocha-aws-secrets-manager) and [Playwright](https://www.npmjs.com/package/playwright-aws-secrets-manager).
 
 ## Installation
 
@@ -73,6 +79,7 @@ The plugin is tested against Cypress 15.10.0 (the first release with `cy.env()`)
 
 ## Prerequisites
 
+- Node 20 or later.
 - AWS CLI [Install/Update](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 - A user to SSO via [AWS Identity and Access Management](https://docs.aws.amazon.com/iam/).
 
@@ -599,31 +606,40 @@ describe("Updating Secrets", () => {
 
 When working with AWS, particularly in environments like development and testing, it's essential to ensure that you have authenticated access to your AWS account. Below are some best practices for managing AWS logins effectively, using either AWS SSO or Assume Role methods.
 
-**Note**: **Make sure to add your specific credentials and configuration inside `aws_authenticate.sh`.**
+The login scripts ship in the npm package `aws-secrets-manager-core`, which this plugin installs. Each method has two scripts:
 
-Copy both scripts of a pair into the same folder of your repository and commit them: `aws_authenticate.sh` runs the script next to it and downloads nothing at run time. Read them before the first run, because they run with your AWS credentials. Run them with `bash`, not `sh`.
+- `aws_authenticate.sh` holds your settings. Copy it into your project once, fill it in, and commit it.
+- The login script stays in `node_modules`. Your `aws_authenticate.sh` runs the one of the installed package, so `npm update` brings its fixes. Nothing is downloaded at run time.
+
+Node finds the installed package from the folder of your `aws_authenticate.sh`, so the file can stay in a subfolder of your project. Read the scripts before the first run, because they run with your AWS credentials. Run them with `bash`, not `sh`.
+
+**Note**: **Make sure to add your specific credentials and configuration inside `aws_authenticate.sh`.**
 
 **Warning**: the `credentials` method of the assume-role script rewrites `~/.aws/credentials` with only the `[default]` profile. Back the file up, or choose the `export` method.
 
 ### AWS SSO (Single Sign-On)
 
-If your organization uses AWS SSO, you can utilize the following scripts to handle authentication seamlessly:
+If your organization uses AWS SSO, copy the settings file into your project:
 
-- [**aws_authenticate.sh**](https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh/sso/aws_authenticate.sh)
-  This sets the needed environment variables and starts the aws_sso.sh script.
+```bash
+cp node_modules/aws-secrets-manager-core/sh/sso/aws_authenticate.sh .
+```
 
-- [**aws_sso.sh**](https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh/sso/aws_sso.sh)
-  This script checks your AWS SSO authentication status and logs you in if you're not already.
+- [**aws_authenticate.sh**](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/sh/sso/aws_authenticate.sh) sets `AWS_PROFILE_<ENV>` and `ACCOUNT_ID_<ENV>` for each environment, and starts the installed `aws_sso.sh`.
+- [**aws_sso.sh**](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/sh/sso/aws_sso.sh) checks your AWS SSO session, and logs you in if it expired.
 
 ### AWS IAM (Assume Role)
 
-For users and applications that need to assume roles to access specific AWS resources, use these scripts:
+For users and applications that need to assume roles to access specific AWS resources, copy this settings file instead:
 
-- [**aws_authenticate.sh**](https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh/assume_role/aws_authenticate.sh)  
-  This set the needed environment variables and starts the aws_sso.sh script
+```bash
+cp node_modules/aws-secrets-manager-core/sh/assume_role/aws_authenticate.sh .
+```
 
-- [**aws_assume_role.sh**](https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh/assume_role/aws_assume_role.sh)  
-  This version of the script is designed for verifying your role assumption and logging you in if you're not already.
+- [**aws_authenticate.sh**](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/sh/assume_role/aws_authenticate.sh) sets the role, the profiles and the accounts, and starts the installed `aws_assume_role.sh`.
+- [**aws_assume_role.sh**](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/sh/assume_role/aws_assume_role.sh) verifies your role assumption, and logs you in if needed.
+
+A copy of `aws_authenticate.sh` made up to version 2.3.4 downloads its login script from GitHub at every run. Such a copy now stops and prints the migration steps: see [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md#login-scripts).
 
 ### Integrating with `package.json`
 

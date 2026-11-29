@@ -2,7 +2,7 @@
 
 Load one AWS Secrets Manager secret (a JSON object of key/value pairs) once, before any Playwright worker starts. Read it from `process.env`, from `getSecrets()` or from the `secrets` fixture.
 
-The AWS login and the local copy come from [`aws-secrets-manager-core`](../core), the same engine as the Cypress plugin.
+The AWS login and the local copy come from [`aws-secrets-manager-core`](https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/core#readme), the same engine as the Cypress plugin.
 
 ## Install
 
