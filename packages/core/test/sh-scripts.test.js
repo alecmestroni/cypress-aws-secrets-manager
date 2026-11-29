@@ -6,6 +6,13 @@ const path = require('path')
 
 const coreDir = path.join(__dirname, '..')
 const shDir = path.join(coreDir, 'sh')
+// Copies of aws_authenticate.sh made up to 2.3.4 download these files from main at every run.
+const repoShDir = path.join(coreDir, '..', '..', 'sh')
+const STOP_SCRIPTS = {
+  sso: path.join(repoShDir, 'sso', 'aws_sso.sh'),
+  assume_role: path.join(repoShDir, 'assume_role', 'aws_assume_role.sh')
+}
+const MAIN = 'https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh'
 const describePosix = process.platform === 'win32' ? describe.skip : describe
 const PROFILE = 'it-profile'
 const ACCOUNT = '111111111111'
@@ -169,6 +176,30 @@ describePosix('sh/assume_role: aws_authenticate.sh runs the aws_assume_role.sh o
     expect(out).toContain('Cannot find aws-secrets-manager-core')
     expect(out).not.toContain('COMMAND-RAN')
     expect(code).toBe(1)
+  })
+})
+
+describePosix('copies of aws_authenticate.sh made up to 2.3.4 stop, and say how to migrate', () => {
+  it.each([
+    ['sso', 'sso_aws_authenticate.2.3.4.sh', `${MAIN}/sso/aws_sso.sh`],
+    ['assume_role', 'assume_role_aws_authenticate.2.3.4.sh', `${MAIN}/assume_role/aws_assume_role.sh`]
+  ])('%s: the copy downloads the stop script, prints the steps, and never runs the command', (kind, fixture, url) => {
+    const caller = install(path.join(__dirname, 'fixtures', fixture), 'aws_authenticate.sh')
+    const { code, out, calls } = run([caller, 'test', 'echo COMMAND-RAN'], { STUB_SERVE: STOP_SCRIPTS[kind] })
+    expect(calls).toEqual([`curl ${url}`])
+    expect(out).toContain('no longer supports that')
+    expect(out).toContain('MIGRATION.md#login-scripts')
+    expect(out).not.toContain('COMMAND-RAN')
+    expect(code).toBe(1)
+  })
+
+  it('both old paths serve the same file, so one change reaches every copy', () => {
+    expect(fs.readFileSync(STOP_SCRIPTS.assume_role, 'utf8')).toBe(fs.readFileSync(STOP_SCRIPTS.sso, 'utf8'))
+  })
+
+  it('sourced from an open terminal, the stop script returns, so the terminal stays open', () => {
+    const { out } = run(['-i', '-c', 'source "$0"; echo "status=$? STILL-OPEN"', STOP_SCRIPTS.sso])
+    expect(out).toContain('status=1 STILL-OPEN')
   })
 })
 
