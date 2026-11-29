@@ -1,4 +1,4 @@
-# This workflow will run tests using node and then publish a package to GitHub Packages on every push
+# Tests every pull request and every push to main, then publishes to npm from main.
 # For more information see: https://docs.github.com/en/actions/publishing-packages/publishing-nodejs-packages
 
 name: Node.js Package
@@ -11,6 +11,10 @@ on:
     branches:
       - main
 
+# Read-only by default: only the publish job asks for more.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,8 +25,8 @@ jobs:
         cypress: ['15.10.0', 'latest']
     name: test (cypress ${{ matrix.cypress }})
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
       - run: npm ci
@@ -39,12 +43,23 @@ jobs:
       # Required by npm trusted publishing (OIDC): no NPM_TOKEN secret is used
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # Trusted publishing requires Node >= 22.14.0 and npm >= 11.5.1
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
       - run: npm --version
-      - run: npm ci
-      - run: npm publish
+      # No install script runs in the job that can mint the publish token.
+      - run: npm ci --ignore-scripts
+      # A merge without a version bump is not a release: skip it instead of failing on npm.
+      - name: Publish a new version only
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          # Compare what npm prints, not its exit code: only an exact match means the version is out.
+          if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "$name@$version is already on npm: nothing to publish"
+          else
+            npm publish
+          fi
