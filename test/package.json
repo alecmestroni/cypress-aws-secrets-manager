@@ -5,7 +5,9 @@
   "main": "index.js",
   "scripts": {
     "cy:open": "npx cypress open -e envName=test --e2e",
-    "cy:run": "npx cypress run -e envName=test"
+    "cy:run": "npx cypress run -e envName=test",
+    "test:aws": "node integration/live-aws.js",
+    "test:e2e-aws": "bash integration/e2e-consumer/run.sh"
   },
   "repository": {
     "type": "git",
