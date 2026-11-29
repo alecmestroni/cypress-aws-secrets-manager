@@ -4,9 +4,8 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const shDir = path.join(__dirname, '..', '..', '..', '..', 'sh')
-// The SSO caller as users copied it up to 2.3.4: it downloads aws_sso.sh from main at every run.
-const oldSsoCaller = path.join(__dirname, 'fixtures', 'sso_aws_authenticate.2.3.4.sh')
+const coreDir = path.join(__dirname, '..')
+const shDir = path.join(coreDir, 'sh')
 const describePosix = process.platform === 'win32' ? describe.skip : describe
 const PROFILE = 'it-profile'
 const ACCOUNT = '111111111111'
@@ -20,7 +19,7 @@ case "$1 $2" in
     echo "$STUB_ACCOUNT" ;;
 esac
 `
-// Serves the aws_sso.sh of this branch, as raw.githubusercontent.com will once it is merged.
+// Serves the file in STUB_SERVE, as raw.githubusercontent.com serves the file on main.
 const CURL_STUB = `#!/bin/bash
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -34,9 +33,11 @@ cp "$STUB_SERVE" "$out"
 `
 
 let tmp
+let project
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'casm-sh-'))
+  project = path.join(tmp, 'project')
   fs.mkdirSync(path.join(tmp, 'bin'))
   fs.writeFileSync(path.join(tmp, 'bin', 'aws'), AWS_STUB, { mode: 0o755 })
   fs.writeFileSync(path.join(tmp, 'bin', 'curl'), CURL_STUB, { mode: 0o755 })
@@ -44,7 +45,7 @@ beforeEach(() => {
 
 afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
-// Copies a script into tmp/project. "configured" fills the TEST environment, as a user does.
+// Copies a script into the project. "configured" fills the TEST environment, as a user does.
 function install(source, name, { configured = false } = {}) {
   let body = fs.readFileSync(source, 'utf8')
   if (configured) {
@@ -53,11 +54,19 @@ function install(source, name, { configured = false } = {}) {
     }
     body = body.replace('AWS_PROFILE_TEST=""', `AWS_PROFILE_TEST="${PROFILE}"`).replace('ACCOUNT_ID_TEST=""', `ACCOUNT_ID_TEST="${ACCOUNT}"`)
   }
-  const target = path.join(tmp, 'project', name)
+  const target = path.join(project, name)
   fs.mkdirSync(path.dirname(target), { recursive: true })
   fs.writeFileSync(target, body)
   return target
 }
+
+const link = (target, at) => {
+  fs.mkdirSync(path.dirname(at), { recursive: true })
+  fs.symlinkSync(target, at, 'dir')
+}
+
+// npm puts the core in project/node_modules: here a link to this package.
+const installCore = () => link(coreDir, path.join(project, 'node_modules', 'aws-secrets-manager-core'))
 
 // A clean environment: the AWS variables of the developer must not reach the scripts.
 function run(args, env = {}) {
@@ -73,22 +82,24 @@ function run(args, env = {}) {
 
 const loggedIn = (calls) => calls.filter((call) => call.startsWith('aws sso login'))
 
-describePosix('sh/sso: aws_authenticate.sh runs the aws_sso.sh next to it', () => {
-  const setup = (options) => {
-    install(path.join(shDir, 'sso', 'aws_sso.sh'), 'aws_sso.sh')
-    return install(path.join(shDir, 'sso', 'aws_authenticate.sh'), 'aws_authenticate.sh', options)
+describePosix('sh/sso: aws_authenticate.sh runs the aws_sso.sh of the installed core', () => {
+  const template = path.join(shDir, 'sso', 'aws_authenticate.sh')
+  const setup = (name = 'aws_authenticate.sh') => {
+    installCore()
+    return install(template, name, { configured: true })
   }
 
   it('a valid session skips the login, and the command runs with AWS_PROFILE exported', () => {
-    const { code, out, calls } = run([setup({ configured: true }), 'test', 'printenv AWS_PROFILE'], { STUB_ACCOUNT: ACCOUNT })
+    const { code, out, calls } = run([setup(), 'test', 'printenv AWS_PROFILE'], { STUB_ACCOUNT: ACCOUNT })
     expect(out).toContain('AWS SSO session still valid')
+    // No curl call: nothing is downloaded.
     expect(calls).toEqual([`aws sts get-caller-identity --query Account --output text --profile ${PROFILE}`])
     expect(out).toMatch(new RegExp(`^${PROFILE}$`, 'm'))
     expect(code).toBe(0)
   })
 
   it('an expired session logs in with the profile of the environment, then runs the command', () => {
-    const { code, out, calls } = run([setup({ configured: true }), 'test', 'echo COMMAND-RAN'])
+    const { code, out, calls } = run([setup(), 'test', 'echo COMMAND-RAN'])
     expect(out).toContain('AWS SSO session expired, login needed')
     expect(loggedIn(calls)).toEqual([`aws sso login --profile ${PROFILE}`])
     expect(out).toContain('COMMAND-RAN')
@@ -96,56 +107,68 @@ describePosix('sh/sso: aws_authenticate.sh runs the aws_sso.sh next to it', () =
   })
 
   it('a session on another account counts as expired', () => {
-    const { calls } = run([setup({ configured: true }), 'test', 'true'], { STUB_ACCOUNT: '222222222222' })
+    const { calls } = run([setup(), 'test', 'true'], { STUB_ACCOUNT: '222222222222' })
     expect(loggedIn(calls)).toEqual([`aws sso login --profile ${PROFILE}`])
   })
 
   it('an environment without a profile stops before the command', () => {
-    const { code, out, calls } = run([setup({ configured: true }), 'prod', 'echo COMMAND-RAN'])
+    const { code, out, calls } = run([setup(), 'prod', 'echo COMMAND-RAN'])
     expect(out).toContain('Define AWS_PROFILE_PROD and ACCOUNT_ID_PROD in aws_authenticate.sh')
     expect(out).not.toContain('COMMAND-RAN')
     expect(calls).toEqual([])
     expect(code).toBe(1)
   })
 
-  it('without aws_sso.sh next to it, it stops with a hint and downloads nothing', () => {
-    const caller = install(path.join(shDir, 'sso', 'aws_authenticate.sh'), 'aws_authenticate.sh', { configured: true })
+  it('finds the core of the project from a subfolder', () => {
+    const { code, out } = run([setup('scripts/aws_authenticate.sh'), 'test', 'echo COMMAND-RAN'], { STUB_ACCOUNT: ACCOUNT })
+    expect(out).toContain('COMMAND-RAN')
+    expect(code).toBe(0)
+  })
+
+  it('finds the core through a wrapper when the package manager hides it, as pnpm does', () => {
+    // pnpm keeps the dependencies of a package next to it in its store, outside project/node_modules.
+    const store = path.join(project, 'node_modules', '.pnpm', 'cypress-aws-secrets-manager@3.0.0', 'node_modules')
+    const wrapper = path.join(store, 'cypress-aws-secrets-manager')
+    fs.mkdirSync(wrapper, { recursive: true })
+    fs.writeFileSync(path.join(wrapper, 'package.json'), '{"name":"cypress-aws-secrets-manager","version":"3.0.0"}')
+    link(coreDir, path.join(store, 'aws-secrets-manager-core'))
+    link(wrapper, path.join(project, 'node_modules', 'cypress-aws-secrets-manager'))
+    const caller = install(template, 'aws_authenticate.sh', { configured: true })
+
+    const { code, out } = run([caller, 'test', 'echo COMMAND-RAN'], { STUB_ACCOUNT: ACCOUNT })
+
+    expect(out).toContain('AWS SSO session still valid')
+    expect(out).toContain('COMMAND-RAN')
+    expect(code).toBe(0)
+  })
+
+  it('without the core, it stops with the install hint, and downloads nothing', () => {
+    const caller = install(template, 'aws_authenticate.sh', { configured: true })
     const { code, out, calls } = run([caller, 'test', 'echo COMMAND-RAN'])
-    expect(out).toContain('aws_sso.sh not found next to aws_authenticate.sh')
+    expect(out).toContain('Cannot find aws-secrets-manager-core')
+    expect(out).toContain('npm install --save-dev aws-secrets-manager-core')
     expect(out).not.toContain('COMMAND-RAN')
     expect(calls).toEqual([])
     expect(code).toBe(1)
   })
 })
 
-describePosix('sh/sso: an aws_authenticate.sh copied up to 2.3.4 runs the aws_sso.sh of main', () => {
-  // Those copies download aws_sso.sh from main at every run, so a merge changes their login at once.
-  const serve = { STUB_SERVE: path.join(shDir, 'sso', 'aws_sso.sh') }
-  const url = 'https://raw.githubusercontent.com/alecmestroni/cypress-aws-secrets-manager/main/sh/sso/aws_sso.sh'
+describePosix('sh/assume_role: aws_authenticate.sh runs the aws_assume_role.sh of the installed core', () => {
+  const template = path.join(shDir, 'assume_role', 'aws_authenticate.sh')
 
-  it('a configured copy logs in with its own profile, then runs the command', () => {
-    const caller = install(oldSsoCaller, 'aws_authenticate.sh', { configured: true })
-    const { out, calls } = run([caller, 'test', 'echo COMMAND-RAN'], serve)
-    expect(calls[0]).toBe(`curl ${url}`)
-    expect(loggedIn(calls)).toEqual([`aws sso login --profile ${PROFILE}`])
-    expect(out).toContain('COMMAND-RAN')
+  it('an unconfigured file stops at the check of the core script, before the command', () => {
+    installCore()
+    const { code, out } = run([install(template, 'aws_authenticate.sh'), 'test', 'echo COMMAND-RAN'])
+    expect(out).toContain("The required variable 'ROLE_NAME' is not defined")
+    expect(out).not.toContain('COMMAND-RAN')
+    expect(code).toBe(1)
   })
 
-  it('a configured copy with a valid session skips the login', () => {
-    const caller = install(oldSsoCaller, 'aws_authenticate.sh', { configured: true })
-    const { out, calls } = run([caller, 'test', 'echo COMMAND-RAN'], { ...serve, STUB_ACCOUNT: ACCOUNT })
-    expect(out).toContain('AWS SSO session still valid')
-    expect(loggedIn(calls)).toEqual([])
-    expect(out).toContain('COMMAND-RAN')
-  })
-
-  it('an unconfigured copy prints the hint, and runs the command as it always did', () => {
-    const caller = install(oldSsoCaller, 'aws_authenticate.sh')
-    const { out, calls } = run([caller, 'test', 'echo COMMAND-RAN'], serve)
-    expect(out).toContain('Define AWS_PROFILE_TEST and ACCOUNT_ID_TEST in aws_authenticate.sh')
-    expect(loggedIn(calls)).toEqual([])
-    // The old copy ignores a failed source: only the new aws_authenticate.sh stops here.
-    expect(out).toContain('COMMAND-RAN')
+  it('without the core, it stops with the install hint', () => {
+    const { code, out } = run([install(template, 'aws_authenticate.sh'), 'test', 'echo COMMAND-RAN'])
+    expect(out).toContain('Cannot find aws-secrets-manager-core')
+    expect(out).not.toContain('COMMAND-RAN')
+    expect(code).toBe(1)
   })
 })
 

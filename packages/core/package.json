@@ -9,12 +9,14 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
+    "./sh/*": "./sh/*",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "index.d.ts",
-    "src/"
+    "src/",
+    "sh/"
   ],
   "scripts": {
     "test": "jest"
