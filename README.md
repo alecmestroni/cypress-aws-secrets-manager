@@ -105,8 +105,8 @@ aws sso login --profile my-sso-profile
 ## What every package does
 
 - Each run reads the secret again. No file on disk holds it, unless you ask for the local copy.
-- Five ways to get AWS credentials: an AWS profile, the `default` profile, the default credential chain
-  of the AWS SDK, a credentials file, or `multi`, which tries them in turn.
+- Five ways to get AWS credentials: an AWS SSO profile, the `default` SSO profile, the default
+  credential chain of the AWS SDK, a credentials file, or `multi`, which tries them in turn.
 - An optional local copy of the secret, readable by your user only, that wins over AWS. You can work
   offline, and a short AWS login lasts for the whole test session.
 - `updateSecret` merges new values into the stored secret.

@@ -143,13 +143,13 @@ variable that it inherited. It throws when the register did not run.
 | `secretName` | Yes | | The secret name, or its full ARN. |
 | `region` | Yes | | The AWS region of the secret. |
 | `strategy` | No | `multi` | How to get AWS credentials. See [Login strategies](#login-strategies). |
-| `profile` | No | | The AWS profile of the `profile` strategy, usually an AWS SSO profile. |
+| `profile` | No | | The AWS SSO profile of the `profile` strategy. |
 | `pathToCredentials` | No | | The file of the `credentials` strategy. See [Credentials file](#credentials-file). |
 | `kmsKeyId` | No | | The KMS key that `updateSecret` sends with the new value. Needed for a secret of another AWS account. |
 | `localDir` | No | | The folder of the local copy. See [Work offline with a local copy](#work-offline-with-a-local-copy). |
 | `baseDir` | No | `process.cwd()` | Where the search for the configuration file starts. |
 | `silent` | No | `false` | Hides the progress lines. The status line, the warnings and the errors still print. |
-| `logger` | No | stderr | An object with `info`, `warn` and `error` that gets the progress and status lines. With the register, set it in the configuration file. |
+| `logger` | No | stderr | An object with `info`, `warn` and `error` that gets the progress and status lines. With the register, set it in the configuration file: the warnings about skipped keys still go to stderr. |
 | `override` | No | `false` | Replaces a variable that already holds another value. See [How the secret reaches process.env](#how-the-secret-reaches-processenv). |
 | `allowUnsafeKeys` | No | `[]` | The keys that make programs run code, to put in `process.env` all the same, such as `['NODE_OPTIONS']`. |
 
@@ -208,11 +208,17 @@ key and where to set it. A blank string counts as missing:
 
 | Strategy | Where the credentials come from |
 | --- | --- |
-| `profile` | The AWS profile in `profile`. |
-| `default` | The AWS profile named `default`. |
-| `unset` | The default credential chain of the AWS SDK: the `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` variables, `AWS_PROFILE`, the shared AWS files, then a container or instance role. Use it on CI. |
+| `profile` | The AWS SSO profile in `profile`. |
+| `default` | The AWS SSO profile named `default`. |
+| `unset` | The default credential chain of the AWS SDK: the profile in `AWS_PROFILE` when it is set, else the `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` variables, then the shared AWS files, then a container or instance role. It reads every profile type. Use it on CI. |
 | `credentials` | The file in `pathToCredentials`. |
 | `multi` (default) | Tries `profile`, `default`, `unset`, then `credentials`, and stops at the first that works. When all fail, the error gives the reason of each one. |
+
+- `profile` and `default` read AWS SSO profiles only. For a profile with keys, a role or a
+  `credential_process`, use `unset` and set `AWS_PROFILE` to the profile name.
+- `multi` moves on after any error, also when the login works and the secret does not exist. A later
+  attempt can then read the secret with other credentials. Set the strategy to see the AWS error of one
+  login.
 
 ### Credentials file
 
@@ -265,6 +271,9 @@ only when needed, then runs your command:
    cp node_modules/aws-secrets-manager-core/sh/sso/aws_authenticate.sh .
    ```
 
+   With pnpm, run `pnpm add -D aws-secrets-manager-core` first: pnpm puts only your direct
+   dependencies at the top of `node_modules`.
+
 2. Fill in your settings in the copy, `AWS_PROFILE_<ENV>` and `ACCOUNT_ID_<ENV>` for each
    environment, and commit it.
 3. Start Mocha through it:
@@ -278,7 +287,9 @@ only when needed, then runs your command:
    ```
 
 The first argument names the environment: `test` picks `AWS_PROFILE_TEST` and `ACCOUNT_ID_TEST`. Use
-letters, digits and `_` only.
+letters, digits and `_` only. The second argument is the command, as one argument. The script splits it
+on spaces and runs the words without a shell: quotes inside the command, `&&` and `VAR=value` do not
+work. Put such a command in an npm script, and pass `"npm run <script>"`.
 
 - Your copy holds only your settings. It runs the login script of the installed package, so
   `npm update` brings its fixes. Nothing is downloaded at run time.
@@ -311,6 +322,8 @@ module.exports = {
   a global setup loads comes too late for a file that reads `process.env` when it loads.
 - dotenv never replaces a variable that exists. With the register first, a stale value in an old `.env`
   file cannot hide the fresh secret, and dotenv still loads the other keys of `.env`.
+- The register runs before dotenv, so it does not see the `AWS_SECRETS_*` variables of `.env`. Set
+  them in the shell or in the configuration file.
 
 Without a JavaScript config file, put the register first in the `require` list of `.mocharc.yml` or
 `.mocharc.json`:
@@ -339,11 +352,16 @@ the secret in the same way.
 ## How the secret reaches process.env
 
 - Each key goes into `process.env` as text. A number or a boolean gives its text (`8443`, `true`), an
-  object or an array its JSON. A `null` value stays out. `getSecrets()` keeps the original types.
+  object or an array its JSON. `getSecrets()` keeps the types. A number goes through JavaScript first: `1.0` gives `1`,
+  and an integer larger than 2^53 loses its last digits. Store such a value as text in the secret.
+- A `null` value stays out. It also removes a variable that still holds the value that the package
+  published, as after an update that sets the key to `null`. A variable that you set yourself stays.
 - A variable that already holds another value is never overwritten, unless `override: true`. One
   warning lists the skipped keys by name. It never prints a value.
 - A key that is not a valid variable name is skipped too: an empty name, or one with `=` or a NUL
-  character. The same warning lists it by name.
+  character. So are a value with a NUL character, which the system would cut, and the keys
+  `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE` in any case, which the package sets itself. The same
+  warning lists them by name.
 - A key that makes programs run code is skipped, in any case: `NODE_OPTIONS`, `BASH_ENV`, `PATH`,
   `LD_PRELOAD`, `GIT_SSH_COMMAND`, every `NPM_CONFIG_*`, `BASH_FUNC_*`, `GIT_CONFIG*` and `DYLD_*`
   name, and the others that the core
@@ -352,8 +370,10 @@ the secret in the same way.
   `getSecrets()` still returns them. To put one in `process.env` all the same, list it:
   `allowUnsafeKeys: ['NODE_OPTIONS']`.
 - The whole secret goes into one variable, `AWS_SECRETS_JSON`, and its region and name into
-  `AWS_SECRETS_SOURCE`. Child processes inherit both. On Linux, one variable holds about 128 KB: a
-  larger secret breaks `--parallel`, because the workers cannot start with it.
+  `AWS_SECRETS_SOURCE`. Child processes inherit both. AWS limits a secret to 64 KB, and one variable
+  holds 128 KB on Linux, so the workers of `--parallel` start with any secret.
+- One run loads one secret. A second secret overwrites `AWS_SECRETS_JSON`, so `getSecrets()` returns
+  the last one only, and every worker reads both secrets from AWS again. Put the keys in one secret.
 
 ## Update a secret
 
@@ -368,8 +388,13 @@ it('rotates the token', async function () {
 - It merges the values into the stored secret and returns the response of AWS. It adds a new key, or
   changes the value of a key that exists.
 - The options are optional: the package reads the configuration file and the environment variables, as
-  the register does.
+  the register does. The `secretName` and `region` that you pass win over `AWS_SECRETS_NAME` and
+  `AWS_SECRETS_REGION`, so the update goes to the secret that the call names.
 - With `localDir`, it also rewrites the local copy, so the next run does not load the old values.
+- A key whose value is `undefined` stays as it is. The keys that you do not change keep their stored
+  text, numbers too.
+- The updates of one secret run one at a time on one machine, also from parallel workers. Two machines
+  that update the same secret at the same time can still lose one of the merges, such as two CI jobs.
 - It then refreshes `AWS_SECRETS_JSON`, the memory and the keys of `process.env` in this process. A
   variable that you set yourself stays as it is, unless `override: true`. A key that this package set
   earlier is refreshed, also in a parallel worker, where the main process set it.
@@ -473,7 +498,7 @@ A parallel worker, and a process that inherited the secret, print nothing: they 
 
 ```text
 mocha-aws-secrets-manager: Skipped 1 secret key(s) that make programs run code: NODE_OPTIONS. getSecrets() still returns them. To put one in process.env, list it in allowUnsafeKeys.
-mocha-aws-secrets-manager: Skipped 1 secret key(s) not put in process.env: API_URL. They already exist or are not valid variable names. Use override: true to replace existing ones.
+mocha-aws-secrets-manager: Skipped 1 secret key(s) not put in process.env: API_URL. They already exist, or their name or value cannot go in process.env. Use override: true to replace existing ones.
 ```
 
 **The AWS SSO session has ended.** The run stops. The error gives the command to copy, then the details
@@ -495,6 +520,11 @@ default: Profile default was not found.
 unset: Could not load credentials from any providers
 credentials: The 'credentials' strategy needs the 'pathToCredentials' option
 ```
+
+**The register cannot load the secret.** Mocha stops before the first test. The block above prints
+once, then Mocha prints the same message again with a stack trace: `✖ ERROR: Error: <message>` with
+`--require`, or `Error: Unable to read/parse .mocharc.js: Error: <message>` with the register in
+`.mocharc.js`.
 
 ## Security notes
 

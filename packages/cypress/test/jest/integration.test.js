@@ -94,3 +94,54 @@ it('silent mode keeps the banner and the status line only', async () => {
   expect(printed()).toContain('Secret loaded correctly')
   expect(printed()).not.toMatch(/attempt|Extracting|credentials are set up/)
 })
+
+describe('the output streams, as in 2.x', () => {
+  const lines = (method) => console[method].mock.calls.map((args) => args.join(' ')).join('\n')
+  const notFound = () => Object.assign(new Error("Secrets Manager can't find the specified secret."), { name: 'ResourceNotFoundException' })
+
+  it('the progress goes to stdout, and nothing to stderr', async () => {
+    sm.on(GetSecretValueCommand).resolves({ SecretString: '{"a":"b"}' })
+
+    await getSecretFromAWS({ AWS_SSO_STRATEGY: 'unset', AWS_SECRET_MANAGER_CONFIG: config }, tmp)
+
+    expect(lines('log')).toContain('Starting plugin')
+    expect(lines('log')).toContain('AWS SSO strategy')
+    expect(lines('log')).toContain('Secret loaded correctly')
+    expect(console.error).not.toHaveBeenCalled()
+    expect(console.warn).not.toHaveBeenCalled()
+  })
+
+  it('the warning about a missing config goes to stderr', async () => {
+    await getSecretFromAWS({}, tmp)
+
+    expect(lines('warn')).toContain('Missing AWS_SECRET_MANAGER_CONFIG')
+  })
+
+  it('a load error goes to stderr, once', async () => {
+    sm.on(GetSecretValueCommand).rejects(notFound())
+
+    await expect(getSecretFromAWS({ AWS_SSO_STRATEGY: 'unset', AWS_SECRET_MANAGER_CONFIG: config }, tmp)).rejects.toThrow(
+      "Uncaught error loading secrets: ResourceNotFoundException: Secrets Manager can't find the specified secret."
+    )
+
+    expect(printed().split("can't find the specified secret").length - 1).toBe(1)
+    expect(lines('error')).toContain("can't find the specified secret")
+  })
+
+  it('an update error goes to stderr, once', async () => {
+    sm.on(GetSecretValueCommand).rejects(notFound())
+
+    await expect(updateSecret({ AWS_SSO_STRATEGY: 'unset', AWS_SECRET_MANAGER_CONFIG: config }, { a: '1' }, tmp)).rejects.toThrow(
+      "can't find the specified secret"
+    )
+
+    expect(printed().split("can't find the specified secret").length - 1).toBe(1)
+  })
+
+  it('a numeric AWS_SECRETS_LOCAL_DIR names the folder of the local copy', async () => {
+    writeJson(path.join(tmp, '2024', 'team', 'app.json'), { a: 'local' })
+
+    await expect(getSecretFromAWS({ AWS_SECRETS_LOCAL_DIR: 2024, AWS_SECRET_MANAGER_CONFIG: config }, tmp)).resolves.toMatchObject({ a: 'local' })
+    expect(sm.calls()).toHaveLength(0)
+  })
+})

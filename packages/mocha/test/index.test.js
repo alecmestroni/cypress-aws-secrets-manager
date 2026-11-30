@@ -341,3 +341,106 @@ describe('secret keys that make a program run code', () => {
     expect(logger.warn).not.toHaveBeenCalled()
   })
 })
+
+describe('updateSecret writes the secret that the call names', () => {
+  it('also when AWS_SECRETS_NAME and AWS_SECRETS_REGION name another one', async () => {
+    process.env.AWS_SECRETS_NAME = 'team/from-env'
+    process.env.AWS_SECRETS_REGION = 'us-east-1'
+    core.updateSecret.mockResolvedValue({})
+    core.loadSecrets.mockResolvedValue({})
+
+    await api.updateSecret({ PLAIN_ONE: 'b' }, opts({ secretName: 'team/b', region: 'eu-west-1' }))
+
+    expect(core.updateSecret.mock.calls[0][0]).toMatchObject({ secretName: 'team/b', region: 'eu-west-1' })
+  })
+
+  it('takes the name from the environment when the call names none', async () => {
+    process.env.AWS_SECRETS_NAME = 'team/from-env'
+    core.updateSecret.mockResolvedValue({})
+    core.loadSecrets.mockResolvedValue({})
+
+    await api.updateSecret({ PLAIN_ONE: 'b' }, { region: 'eu-west-1', baseDir: dir, logger })
+
+    expect(core.updateSecret.mock.calls[0][0]).toMatchObject({ secretName: 'team/from-env', region: 'eu-west-1' })
+  })
+})
+
+describe('the options are checked before any AWS read', () => {
+  const noCoreCall = () => {
+    expect(core.loadSecrets).not.toHaveBeenCalled()
+    expect(core.loadSync).not.toHaveBeenCalled()
+    expect(core.updateSecret).not.toHaveBeenCalled()
+  }
+
+  it.each([['x'], [null], [['a']], [5]])('refuses %p as options', async (options) => {
+    const message = 'mocha-aws-secrets-manager: the options must be an object.'
+    await expect(api.loadSecrets(options)).rejects.toThrow(message)
+    expect(() => api.loadSecretsSync(options)).toThrow(message)
+    await expect(api.updateSecret({ PLAIN_ONE: 'b' }, options)).rejects.toThrow(message)
+    noCoreCall()
+  })
+
+  it.each([['yes'], [1], ['true']])('refuses override %p', async (override) => {
+    const message = 'mocha-aws-secrets-manager: override must be true or false.'
+    await expect(api.loadSecrets(opts({ override }))).rejects.toThrow(message)
+    expect(() => api.loadSecretsSync({ override })).toThrow(message)
+    await expect(api.updateSecret({ PLAIN_ONE: 'b' }, opts({ override }))).rejects.toThrow(message)
+    noCoreCall()
+  })
+
+  it.each([['NODE_OPTIONS'], [[1]], [{}]])('refuses allowUnsafeKeys %p', async (allowUnsafeKeys) => {
+    const message = 'mocha-aws-secrets-manager: allowUnsafeKeys must be a list of key names'
+    await expect(api.loadSecrets(opts({ allowUnsafeKeys }))).rejects.toThrow(message)
+    expect(() => api.loadSecretsSync({ allowUnsafeKeys })).toThrow(message)
+    noCoreCall()
+  })
+
+  it('checks the options of the configuration file too', async () => {
+    const project = makeDir({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'n', region: 'r', override: 'yes' }) })
+
+    await expect(api.loadSecrets({ baseDir: project, logger })).rejects.toThrow('override must be true or false.')
+    noCoreCall()
+  })
+})
+
+describe('register when the load fails', () => {
+  const FAILED = Symbol.for('mocha-aws-secrets-manager.register-failed')
+  // Mocha 12 starts on Node 22.12 and later only.
+  const [major, minor] = process.versions.node.split('.').map(Number)
+  const itMocha12 = major > 22 || (major === 22 && minor >= 12) ? it : it.skip
+  afterEach(() => {
+    delete globalThis[FAILED]
+  })
+
+  it('throws the first error again when it runs a second time, and loads once', () => {
+    const error = new Error('The secret did not load')
+    core.loadSync.mockImplementation(() => {
+      throw error
+    })
+
+    expect(() => require('../register')).toThrow(error)
+    // A CommonJS module that threw leaves the cache, so Mocha's import() runs it again.
+    expect(() => require('../register')).toThrow(error)
+    expect(core.loadSync).toHaveBeenCalledTimes(1)
+  })
+
+  itMocha12('prints the error once with Mocha 12, which loads a --require file again with import()', () => {
+    const project = makeDir({
+      'package.json': '{}',
+      'aws-secrets.config.json': JSON.stringify({ secretName: 'team/app', region: 'eu-west-2', strategy: 'credentials', pathToCredentials: 'missing.json' }),
+      'empty.spec.js': ''
+    })
+    const mocha = require.resolve('mocha/bin/mocha.js')
+
+    const result = spawnSync(process.execPath, [mocha, '--require', require.resolve('../register'), 'empty.spec.js'], {
+      cwd: project,
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: project }
+    })
+
+    const out = result.stdout + result.stderr
+    expect(result.status).not.toBe(0)
+    expect(out.split('Incorrect plugin configuration!').length - 1).toBe(1)
+    expect(out).toContain('Cannot find the credentials file')
+  }, 30_000)
+})

@@ -61,7 +61,8 @@ describe('getSecretFromAWS', () => {
       strategy: 'credentials',
       localDir: 'aws-secrets',
       baseDir: directory,
-      silent: true
+      silent: true,
+      logger: { log: expect.any(Function), warn: expect.any(Function), error: expect.any(Function) }
     })
   })
 
@@ -73,12 +74,13 @@ describe('getSecretFromAWS', () => {
     expect(core.loadSecrets).toHaveBeenCalledWith(expect.objectContaining({ strategy: 'multi', baseDir: process.cwd(), silent: false }))
   })
 
-  it('prefers awsSecretsManagerConfig when both spellings are set', async () => {
+  // A value on the command line must win over the old name in the config file.
+  it('prefers AWS_SECRET_MANAGER_CONFIG when both spellings are set', async () => {
     core.loadSecrets.mockResolvedValue({})
 
     await getSecretFromAWS({ awsSecretsManagerConfig: config, AWS_SECRET_MANAGER_CONFIG: { ...config, secretName: 'other' } }, directory)
 
-    expect(core.loadSecrets).toHaveBeenCalledWith(expect.objectContaining({ secretName: 'test-secret' }))
+    expect(core.loadSecrets).toHaveBeenCalledWith(expect.objectContaining({ secretName: 'other' }))
   })
 
   it('returns env merged with the secret, and the secret wins', async () => {
@@ -104,9 +106,56 @@ describe('getSecretFromAWS', () => {
   })
 })
 
+describe('a wrong setup gets a clear message', () => {
+  it('names AWS_SECRET_MANAGER_CONFIG when the config is missing', async () => {
+    await getSecretFromAWS({}, directory)
+
+    expect(output.join('\n')).toContain('Missing AWS_SECRET_MANAGER_CONFIG in env variables. Continuing without secrets!')
+  })
+
+  it('takes no env at all, and warns', async () => {
+    await expect(getSecretFromAWS(undefined, directory)).resolves.toEqual({})
+
+    expect(output.join('\n')).toContain('Missing AWS_SECRET_MANAGER_CONFIG')
+  })
+
+  // Cypress gives --env AWS_SECRET_MANAGER_CONFIG=my-team/e2e as text. Its key list was "0" to "10".
+  it('refuses a config that is text, and lists no character', async () => {
+    await expect(getSecretFromAWS({ AWS_SECRET_MANAGER_CONFIG: 'my-team/e2e' }, directory)).rejects.toThrow(
+      'AWS_SECRET_MANAGER_CONFIG must be an object with secretName and region'
+    )
+    await expect(updateSecret({ AWS_SECRET_MANAGER_CONFIG: 'my-team/e2e' }, { a: '1' }, directory)).rejects.toThrow(
+      'AWS_SECRET_MANAGER_CONFIG must be an object with secretName and region'
+    )
+
+    expect(output.join('\n')).not.toContain('"0"')
+    expect(core.loadSecrets).not.toHaveBeenCalled()
+    expect(core.updateSecret).not.toHaveBeenCalled()
+  })
+
+  it('passes a numeric AWS_SECRETS_LOCAL_DIR as a folder name', async () => {
+    core.loadSecrets.mockResolvedValue({})
+
+    await getSecretFromAWS({ AWS_SECRETS_LOCAL_DIR: 2024, AWS_SECRET_MANAGER_CONFIG: config }, directory)
+
+    expect(core.loadSecrets).toHaveBeenCalledWith(expect.objectContaining({ localDir: '2024' }))
+  })
+
+  it('does not print again an error that the core printed', async () => {
+    const reported = Object.defineProperty(new Error('All login attempts have been exhausted.'), Symbol.for('aws-secrets-manager-core.reported'), { value: true })
+    core.loadSecrets.mockRejectedValue(reported)
+
+    await expect(getSecretFromAWS({ AWS_SECRET_MANAGER_CONFIG: config }, directory)).rejects.toThrow(
+      'Uncaught error loading secrets: All login attempts have been exhausted.'
+    )
+
+    expect(output.join('\n')).not.toContain('All login attempts')
+  })
+})
+
 describe('updateSecret', () => {
   it('throws when the config is missing', async () => {
-    await expect(updateSecret({}, { a: '1' }, directory)).rejects.toThrow('Missing awsSecretsManagerConfig in env variables')
+    await expect(updateSecret({}, { a: '1' }, directory)).rejects.toThrow('Missing AWS_SECRET_MANAGER_CONFIG in env variables')
     expect(core.updateSecret).not.toHaveBeenCalled()
   })
 

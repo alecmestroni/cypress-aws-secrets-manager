@@ -8,6 +8,9 @@ let memory
 
 // The OS refuses an empty name, a name with "=" and a name with a NUL character.
 const isValidName = (key) => key !== '' && !key.includes('=') && !key.includes('\0')
+// This file sets these names itself, so a secret key of the same name would be lost without a word.
+// Windows reads names in any case.
+const isReservedName = (key) => [JSON_VARIABLE, SOURCE_VARIABLE].includes(key.toUpperCase())
 
 // Names that make Node, npm, bash and sh, git or the system loader of a child process run code that the value
 // names or holds. Who can write the secret must not run code on every machine that loads it. Other programs read
@@ -85,12 +88,19 @@ function publishToEnv(secrets, { override = false, env = process.env, source, al
   const skipped = []
   for (const [key, raw] of Object.entries(secrets)) {
     const value = toEnvValue(raw)
-    if (value === undefined) continue
-    const current = env[key]
+    // Own names only: process.env inherits toString and constructor, which no variable holds.
+    const current = Object.hasOwn(env, key) ? env[key] : undefined
     const published = toEnvValue(previous?.[key])
     const ours = published !== undefined && published === current
+    if (value === undefined) {
+      // null removes a variable that still holds the value published last. A variable you set yourself stays.
+      if (ours && isValidName(key) && !isReservedName(key)) delete env[key]
+      continue
+    }
     const blocked = isUnsafeEnvName(key) && !allowed.has(key)
-    if (!isValidName(key) || blocked || (current !== undefined && current !== value && !ours && !override)) {
+    // The OS cuts a value at a NUL character, so such a value is skipped, never cut.
+    const invalid = !isValidName(key) || isReservedName(key) || value.includes('\0')
+    if (invalid || blocked || (current !== undefined && current !== value && !ours && !override)) {
       skipped.push(key)
       continue
     }
@@ -119,7 +129,8 @@ function readSecrets({ env = process.env } = {}) {
   return raw ? parseJsonVariable(raw) : undefined
 }
 
-const hasSecrets = ({ env = process.env } = {}) => memory !== undefined || Boolean(env[JSON_VARIABLE])
+// The same test as readSecrets(), which throws on a variable that does not hold a JSON object.
+const hasSecrets = ({ env = process.env } = {}) => memory !== undefined || parsesToObject(env[JSON_VARIABLE])
 
 // Test helper: forgets the memory, as a new process would.
 function resetEnvState() {

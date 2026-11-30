@@ -506,11 +506,21 @@ describePosix('sh/assume_role: aws_assume_role.sh', () => {
     expect(out).toContain('Then enter the code:  *  ABCD-EFGH')
   })
 
-  it('gives AWS the role and the session user as one argument each, whatever they hold', () => {
+  it('gives AWS the profile, the role and the session user as one argument each, whatever they hold', () => {
     const args = path.join(tmp, 'args.txt')
-    const script = `source "$0" test; ACCOUNT_ID=${ACCOUNT}; ROLE_NAME="it role"; SESSION_USER="first last"; assume_role_and_save_credentials`
+    const script = `source "$0" test; AWS_PROFILE="my profile"; ACCOUNT_ID=${ACCOUNT}; ROLE_NAME="it role"; SESSION_USER="first last"; assume_role_and_save_credentials`
     run(['-c', script, functions()], { STUB_ARGS: args })
-    expect(fs.readFileSync(args, 'utf8')).toBe(`[sts][assume-role][--role-arn][arn:aws:iam::${ACCOUNT}:role/it role][--role-session-name][first last]`)
+    expect(fs.readFileSync(args, 'utf8')).toBe(
+      `[sts][assume-role][--profile][my profile][--role-arn][arn:aws:iam::${ACCOUNT}:role/it role][--role-session-name][first last]`
+    )
+  })
+
+  // The AWS CLI prefers exported keys to AWS_PROFILE. The session check used the profile, so the role must too.
+  it('assumes the role with the profile, also when the shell exports static keys', () => {
+    const args = path.join(tmp, 'args.txt')
+    const script = `source "$0" test; AWS_PROFILE=${PROFILE}; ACCOUNT_ID=${ACCOUNT}; ROLE_NAME=it-role; SESSION_USER=xxx-it; assume_role_and_save_credentials`
+    run(['-c', script, functions()], { STUB_ARGS: args, AWS_ACCESS_KEY_ID: 'AKIAFAKESTATIC000001', AWS_SECRET_ACCESS_KEY: 'fake' })
+    expect(fs.readFileSync(args, 'utf8')).toContain(`[--profile][${PROFILE}]`)
   })
 
   it('saves any identifier as valid JSON', () => {

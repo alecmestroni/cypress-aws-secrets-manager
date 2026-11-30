@@ -131,7 +131,7 @@ and `loadSync` in it reuses them: it makes no second AWS call.
 | `secretName` | Yes | | The secret name, or its full ARN. |
 | `region` | Yes | | The AWS region of the secret. |
 | `strategy` | No | `multi` | How to get AWS credentials. See [Login strategies](#login-strategies). |
-| `profile` | No | | The AWS profile of the `profile` strategy, usually an AWS SSO profile. |
+| `profile` | No | | The AWS SSO profile of the `profile` strategy. |
 | `pathToCredentials` | No | | The file of the `credentials` strategy. See [Credentials file](#credentials-file). |
 | `kmsKeyId` | No | | The KMS key that `updateSecret` sends with the new value. Needed for a secret of another AWS account. |
 | `localDir` | No | | The folder of the local copy. See [Local copy](#local-copy). |
@@ -182,11 +182,19 @@ Call `resolveOptions` first, as the [quick start](#quick-start) does.
 
 | Strategy | Where the credentials come from |
 | --- | --- |
-| `profile` | The AWS profile in `profile`. |
-| `default` | The AWS profile named `default`. |
-| `unset` | The default credential chain of the AWS SDK: the `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` variables, `AWS_PROFILE`, the shared AWS files, then a container or instance role. Use it on CI. |
+| `profile` | The AWS SSO profile in `profile`. |
+| `default` | The AWS SSO profile named `default`. |
+| `unset` | The default credential chain of the AWS SDK: the profile in `AWS_PROFILE` when it is set, else the `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` variables, then the shared AWS files, then a container or instance role. It reads every profile type. Use it on CI. |
 | `credentials` | The file in `pathToCredentials`. |
 | `multi` (default) | Tries `profile`, `default`, `unset`, then `credentials`, and stops at the first that works. When all fail, the error gives the reason of each one. |
+
+- `profile` and `default` read AWS SSO profiles only. For a profile with keys, a role or a
+  `credential_process`, use `unset` and set `AWS_PROFILE` to the profile name.
+- `multi` moves on after any error, also when the login works and the secret does not exist. A later
+  attempt can then read the secret with other credentials. Set the strategy to see the AWS error of one
+  login.
+- With `unset`, `AWS_PROFILE` wins over the key variables: the AWS SDK for JavaScript skips the keys
+  when a profile is set.
 
 ### Credentials file
 
@@ -261,14 +269,18 @@ cp node_modules/aws-secrets-manager-core/sh/sso/aws_authenticate.sh .
 
 The first argument names the environment: `test` picks `AWS_PROFILE_TEST` and `ACCOUNT_ID_TEST`. It
 holds letters, digits and `_` only. The script stops at once on any other name. The second argument is
-the command to run after the login.
+the command to run after the login, as one argument. The script splits it on spaces and runs the words
+without a shell: quotes inside the command, `&&` and `VAR=value` do not work, and a `*` expands to file
+names. Put such a command in an npm script, and pass `"npm run <script>"`.
 
 Good to know:
 
 - Your copy holds only your settings. It runs the login script of the installed package, so
   `npm update` brings the fixes. Nothing is downloaded at run time.
 - Node finds the package from the folder of your copy, so the copy can stay in a subfolder. With pnpm,
-  it also looks through the wrappers, so a wrapper alone is enough.
+  it also looks through the wrappers, so at run time a wrapper alone is enough. The `cp` command needs
+  the core at the top of `node_modules`: with pnpm and a wrapper only, run
+  `pnpm add -D aws-secrets-manager-core` first.
 - Read the scripts before the first run, because they run with your AWS credentials.
 - Run your copy with `bash`. `sh aws_authenticate.sh`, as the 2.3.4 README showed, works too: your copy
   starts again with bash, also where `sh` is dash (Debian, Ubuntu and WSL).
@@ -308,6 +320,15 @@ await core.updateSecret(options, { apiKey: 'new-value' })
 the response of AWS. With `localDir`, it also rewrites the local copy, because the local copy wins on
 the next run. With `kmsKeyId`, it sends that KMS key with the new value.
 
+- A key whose value is `undefined` stays as it is. A `null` value is stored as `null`.
+- The keys that you do not change keep their stored text, numbers too: `1.0` stays `1.0`, and a large
+  integer keeps every digit.
+- The updates of one secret run one at a time on the same machine: in one process, and across the
+  processes of the machine, such as parallel workers. A waiting update stops after 120 seconds, with an
+  error that names the lock folder in the temp folder.
+- Two machines that update the same secret at the same time can still lose one of the merges, such as
+  two CI jobs. Let one job at a time update a secret.
+
 ## Local copy
 
 By default no file holds the secret. With `localDir`, the first run writes the secret to a JSON file,
@@ -337,16 +358,24 @@ core.publishToEnv(secrets, {
 ```
 
 - Each key goes into `process.env` as text. A number or a boolean gives its text (`8443`, `true`), an
-  object or an array its JSON, as `jq tostring` does. A `null` value stays out.
+  object or an array its JSON. A number goes through JavaScript first: `1.0` gives `1`, and an integer
+  larger than 2^53 loses its last digits. Store such a value as text in the secret.
+- A `null` value stays out. It also removes a variable that still holds the value published last, as
+  after an update that sets the key to `null`. A variable that you set yourself stays.
 - The whole secret goes into `AWS_SECRETS_JSON`, as JSON, and with `source`, its region and name go
   into `AWS_SECRETS_SOURCE`. Child processes inherit both, so `readSecrets()` and `loadSync` work in
   them without AWS.
 - A variable that already holds another value stays as it is, unless `override` is true. A variable
   that still holds the value published last, by this process or a parent process, is refreshed.
 - A key that is not a valid variable name stays out: an empty name, or one with `=` or a NUL character.
+  A value with a NUL character stays out too, because the system would cut it at that character.
+- The keys `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE`, in any case, stay out: the core sets these
+  variables itself.
 - A key that makes programs run code stays out, unless `allowUnsafeKeys` lists it.
 - It returns the names of the keys it skipped. Each one stays in `AWS_SECRETS_JSON`.
-- One variable holds about 128 KB on Linux. Keep the secret smaller, or child processes cannot start.
+- AWS limits a secret to 64 KB, and one variable holds 128 KB on Linux, so child processes start with
+  any secret.
+- `AWS_SECRETS_JSON` holds one secret: a second `publishToEnv()` replaces it.
 
 `isUnsafeEnvName(name)` names the keys that make programs run code: a program in a child process would
 run code that the value names or holds. It ignores case, because Windows does:
@@ -385,6 +414,7 @@ secret can set a variable in every process that loads it: give that access only 
 | `STRATEGIES`, `CONFIG_FILES`, `ENV_OPTIONS`, `JSON_VARIABLE`, `SOURCE_VARIABLE`, `separator` | The constants that the wrappers share. |
 
 The types are in [`index.d.ts`](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/index.d.ts).
+They use the types of the AWS SDK, so a TypeScript project needs `@types/node`.
 
 ## Write a wrapper for another runner
 

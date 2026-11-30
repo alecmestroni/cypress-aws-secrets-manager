@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { STRATEGIES, isPlainObject } = require('./validate')
+const { STRATEGIES, isPlainObject, stripBom } = require('./validate')
 const { loadModule } = require('./load-module')
 
 // The first file found wins. A .mjs file loads through import().
@@ -71,7 +71,7 @@ const readConfigFile = async (filePath) => {
   let exported
   try {
     if (isJson) {
-      exported = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+      exported = JSON.parse(stripBom(fs.readFileSync(filePath, 'utf8')))
     } else {
       exported = await loadModule(filePath)
       if (typeof exported === 'function') exported = await exported()
