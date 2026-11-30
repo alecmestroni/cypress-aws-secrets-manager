@@ -1,3 +1,5 @@
+import type { UpdateSecretCommandOutput } from 'aws-secrets-manager-core'
+
 export type Strategy = 'profile' | 'default' | 'unset' | 'credentials' | 'multi'
 
 export interface Logger {
@@ -51,4 +53,4 @@ export function getSecrets(): Secrets
  * Merges values into the stored secret and its local copy. When the options name the loaded secret, or when nothing
  * is loaded, it then refreshes the env and the memory of this process. Another secret leaves them as they are.
  */
-export function updateSecret(values: Secrets, options?: SecretsOptions): Promise<object>
+export function updateSecret(values: Secrets, options?: SecretsOptions): Promise<UpdateSecretCommandOutput>

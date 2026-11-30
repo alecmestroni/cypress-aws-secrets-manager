@@ -24,7 +24,13 @@ const splitOptions = (options) => {
 // The call names the secret it writes. The environment variables choose the secret that loads, not this one.
 const targetOf = (options) => Object.fromEntries(['secretName', 'region'].filter((key) => options?.[key] !== undefined).map((key) => [key, options[key]]))
 
-// The warnings list key names only: a value never leaves the core.
+// The warnings list key names only: a value never leaves the core. A name is quoted, so an empty one shows.
+const names = (keys) => keys.map((key) => JSON.stringify(key)).join(', ')
+
+// The values as AWS stores them: a Date becomes its text, and an undefined value inside an object goes.
+// An undefined value at the top changes nothing, as in AWS. So the process shows what AWS holds.
+const asStored = (values) => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))))
+
 const publish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
   const skipped = core.publishToEnv(secrets, { override, allowUnsafeKeys, source: coreOptions })
   const log = coreOptions.logger ?? console
@@ -32,13 +38,13 @@ const publish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
   const others = skipped.filter((key) => !unsafe.includes(key))
   if (unsafe.length > 0) {
     log.warn(
-      `${PACKAGE}: Skipped ${unsafe.length} secret key(s) that make programs run code: ${unsafe.join(', ')}. ` +
+      `${PACKAGE}: Skipped ${unsafe.length} secret key(s) that make programs run code: ${names(unsafe)}. ` +
         'getSecrets() still returns them. To put one in process.env, list it in allowUnsafeKeys.'
     )
   }
   if (others.length > 0) {
     log.warn(
-      `${PACKAGE}: Skipped ${others.length} secret key(s) not put in process.env: ${others.join(', ')}. ` +
+      `${PACKAGE}: Skipped ${others.length} secret key(s) not put in process.env: ${names(others)}. ` +
         'They already exist, or their name or value cannot go in process.env. Use override: true to replace existing ones.'
     )
   }
@@ -78,8 +84,9 @@ async function updateSecret(values, options) {
   // This process shows the loaded secret, so only an update of that one refreshes it. With nothing loaded,
   // read the stored secret: a partial copy would mislead. Another secret changes in AWS and its local copy only.
   const publishOptions = { override, allowUnsafeKeys, coreOptions }
-  if (core.hasSecretsFor(coreOptions)) publish({ ...core.readSecrets(), ...values }, publishOptions)
-  else if (!core.hasSecrets()) publish({ ...(await core.loadSecrets(coreOptions)), ...values }, publishOptions)
+  const stored = asStored(values)
+  if (core.hasSecretsFor(coreOptions)) publish({ ...core.readSecrets(), ...stored }, publishOptions)
+  else if (!core.hasSecrets()) publish({ ...(await core.loadSecrets(coreOptions)), ...stored }, publishOptions)
   return result
 }
 

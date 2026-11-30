@@ -328,7 +328,7 @@ describe('secret keys that make a program run code', () => {
     expect(secrets.NODE_OPTIONS).toBe('--import data:text/javascript,1')
     expect(api.getSecrets().BASH_ENV).toBe('$(id)')
     const warning = logger.warn.mock.calls.flat().join('\n')
-    expect(warning).toContain('NODE_OPTIONS, BASH_ENV')
+    expect(warning).toContain('"NODE_OPTIONS", "BASH_ENV"')
     expect(warning).toContain('allowUnsafeKeys')
     expect(warning).not.toContain('data:text')
   })
@@ -443,4 +443,39 @@ describe('register when the load fails', () => {
     expect(out.split('Incorrect plugin configuration!').length - 1).toBe(1)
     expect(out).toContain('Cannot find the credentials file')
   }, 30_000)
+})
+
+describe('updateSecret shows the values that AWS stores', () => {
+  it('leaves a key with an undefined value as it is, in process.env and in getSecrets()', async () => {
+    core.loadSecrets.mockResolvedValue({ PLAIN_ONE: 'kept', PLAIN_TWO: 'old' })
+    core.updateSecret.mockResolvedValue({})
+    await api.loadSecrets(opts())
+    await api.updateSecret({ PLAIN_ONE: undefined, PLAIN_TWO: 'new' }, opts())
+    expect(process.env.PLAIN_ONE).toBe('kept')
+    expect(api.getSecrets()).toEqual({ PLAIN_ONE: 'kept', PLAIN_TWO: 'new' })
+    expect(Object.keys(api.getSecrets())).toEqual(['PLAIN_ONE', 'PLAIN_TWO'])
+  })
+  it('gives a Date as its JSON text, and drops an undefined value inside an object', async () => {
+    core.loadSecrets.mockResolvedValue({})
+    core.updateSecret.mockResolvedValue({})
+    await api.loadSecrets(opts())
+    await api.updateSecret({ PLAIN_ONE: new Date(0), NUM_ONE: { kept: 1, gone: undefined } }, opts())
+    expect(process.env.PLAIN_ONE).toBe('1970-01-01T00:00:00.000Z')
+    expect(api.getSecrets().PLAIN_ONE).toBe('1970-01-01T00:00:00.000Z')
+    expect(Object.keys(api.getSecrets().NUM_ONE)).toEqual(['kept'])
+    expect(JSON.parse(process.env.AWS_SECRETS_JSON)).toEqual(api.getSecrets())
+  })
+  it('quotes each skipped key name in the warning, so an empty name shows', async () => {
+    core.loadSecrets.mockResolvedValue({ '': 'x', PLAIN_ONE: 'a' })
+    await api.loadSecrets(opts())
+    expect(logger.warn.mock.calls.map((call) => call.join(' ')).join('\n')).toContain('1 secret key(s) not put in process.env: "".')
+  })
+})
+
+it('the declared result of updateSecret() is the result of UpdateSecret', () => {
+  const tsc = require.resolve('typescript/bin/tsc')
+  const fixture = path.join(__dirname, 'types', 'update-secret.ts')
+  const result = spawnSync(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', fixture], { encoding: 'utf8' })
+  expect(result.stdout + result.stderr).toBe('')
+  expect(result.status).toBe(0)
 })
