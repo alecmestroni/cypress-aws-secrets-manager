@@ -390,3 +390,43 @@ it('the declared result of updateSecret() is the result of UpdateSecret', () => 
   expect(result.stdout + result.stderr).toBe('')
   expect(result.status).toBe(0)
 })
+
+describe('review of 1.0.2', () => {
+  const ARN = 'arn:aws:secretsmanager:eu-west-1:111111111111:secret:my/secret-AbCdEf'
+
+  it('an update by the full ARN refreshes the secret that loaded by name, and the reverse', async () => {
+    core.loadSecrets.mockResolvedValue({ PWTEST_TOKEN: 'old' })
+    core.updateSecret.mockResolvedValue({ VersionId: 'v2' })
+    await loadSecrets({ ...base, baseDir: dir, logger })
+
+    await updateSecret({ PWTEST_TOKEN: 'by-arn' }, { ...base, secretName: ARN, baseDir: dir, logger })
+    expect(process.env.PWTEST_TOKEN).toBe('by-arn')
+    expect(getSecrets().PWTEST_TOKEN).toBe('by-arn')
+
+    await updateSecret({ PWTEST_TOKEN: 'by-name' }, { ...base, baseDir: dir, logger })
+    expect(process.env.PWTEST_TOKEN).toBe('by-name')
+  })
+
+  it('advises override: true only for the keys that a set variable blocks', async () => {
+    process.env.PWTEST_TOKEN = 'already-set'
+    core.loadSecrets.mockResolvedValue({ PWTEST_TOKEN: 'x', 'BAD=NAME': 'y', AWS_SECRETS_JSON: 'z' })
+    await loadSecrets({ ...base, baseDir: dir, logger })
+
+    const set = logger.lines.find((line) => line.includes('"PWTEST_TOKEN"'))
+    expect(set).toContain('Use override: true')
+    expect(set).not.toContain('BAD=NAME')
+    const invalid = logger.lines.find((line) => line.includes('"BAD=NAME"'))
+    expect(invalid).toContain('"AWS_SECRETS_JSON"')
+    expect(invalid).not.toContain('override')
+  })
+
+  it('gives no override advice when override is set', async () => {
+    process.env.PWTEST_TOKEN = 'already-set'
+    core.loadSecrets.mockResolvedValue({ PWTEST_TOKEN: 'x', 'BAD=NAME': 'y' })
+    await loadSecrets({ ...base, baseDir: dir, override: true, logger })
+
+    expect(process.env.PWTEST_TOKEN).toBe('x')
+    expect(logger.lines.join('\n')).toContain('"BAD=NAME"')
+    expect(logger.lines.join('\n')).not.toContain('override')
+  })
+})

@@ -24,6 +24,8 @@
 case "${BASH_VERSION:-}:${SHELLOPTS:-}" in
     :* | *posix*) [ -n "${AWS_AUTHENTICATE_BASH:-}" ] || AWS_AUTHENTICATE_BASH=1 exec bash "$0" "$@" ;;
 esac
+# The command must not see the restart marker of the template: a nested copy would skip its own restart.
+unset AWS_AUTHENTICATE_BASH
 
 # Only one of the following two variables should be set
 # - Array of valid user prefixes

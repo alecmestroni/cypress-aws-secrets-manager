@@ -2,6 +2,7 @@ const crypto = require('crypto')
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
+const { secretKeyOf } = require('./secret-key')
 
 // An update reads the whole secret, merges and writes it back. Two updates at once lose one merge,
 // so updates of one secret run one at a time: in this process, and on this machine.
@@ -19,18 +20,9 @@ const settings = {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// A full ARN holds the region, and the name with a hyphen and six random characters.
-const ARN = /^arn:aws[\w-]*:secretsmanager:([^:]+):[^:]+:secret:(.+?)(?:-[A-Za-z0-9]{6})?$/
-
-// The name and the ARN of one secret share one lock. A secret name is unique in its region only.
-const lockKeyOf = ({ secretName, region }) => {
-  const arn = ARN.exec(secretName)
-  return arn ? [arn[1], arn[2]] : [region, secretName]
-}
-
 // The hash keeps the name out of the temp folder.
 const lockPathFor = (options) => {
-  const id = crypto.createHash('sha256').update(JSON.stringify(lockKeyOf(options))).digest('hex').slice(0, 24)
+  const id = crypto.createHash('sha256').update(JSON.stringify(secretKeyOf(options))).digest('hex').slice(0, 24)
   return path.join(os.tmpdir(), `aws-secrets-manager-core-${id}.lock`)
 }
 
@@ -169,7 +161,7 @@ const readRecord = (lockPath) => {
 }
 
 const saveRecord = (lockPath, version) => {
-  const record = { versionId: version.versionId, createdDate: version.createdDate, previousId: version.previousId, savedAt: Date.now() }
+  const record = { versionId: version.versionId, createdDate: version.createdDate, previousId: version.previousId, arn: version.arn, savedAt: Date.now() }
   records.set(lockPath, record)
   try {
     fs.writeFileSync(recordPathFor(lockPath), JSON.stringify(record), { mode: 0o600 })

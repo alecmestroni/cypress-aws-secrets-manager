@@ -36,7 +36,9 @@ case "$1 $2" in
   'configure list-profiles')
     [ -z "$STUB_PROFILES" ] || echo "$STUB_PROFILES" ;;
   '--version ')
-    echo 'aws-cli/2.17.0 Python/3.12.6 Linux/6.8 exe/x86_64' ;;
+    # STUB_AWS_VERSION=1 answers as AWS CLI 1.
+    if [ "$STUB_AWS_VERSION" = 1 ]; then echo 'aws-cli/1.29.62 Python/3.11.6 Darwin/25.6.0 botocore/1.31.62'
+    else echo 'aws-cli/2.17.0 Python/3.12.6 Linux/6.8 exe/x86_64'; fi ;;
 esac
 `
 // Serves the file in STUB_SERVE, as raw.githubusercontent.com serves the file on main.
@@ -142,9 +144,58 @@ describePosix('sh/sso: aws_authenticate.sh runs the aws_sso.sh of the installed 
     expect(code).toBe(0)
   })
 
-  it('a session on another account counts as expired', () => {
-    const { calls } = run([setup(), 'test', 'true'], { STUB_ACCOUNT: '222222222222' })
+  // A login cannot change the account of a profile: a wrong ACCOUNT_ID_<ENV> stops the run.
+  it('a session on another account stops with the profile, the variable and both accounts, and logs in nowhere', () => {
+    const { code, out, calls } = run([setup(), 'test', 'echo COMMAND-RAN'], { STUB_ACCOUNT: '222222222222' })
+    expect(loggedIn(calls)).toEqual([])
+    expect(out).not.toContain('COMMAND-RAN')
+    for (const text of [PROFILE, 'ACCOUNT_ID_TEST', ACCOUNT, '222222222222']) expect(out).toContain(text)
+    expect(code).toBe(1)
+  })
+
+  it('a login that ends on another account stops too, and the command never runs', () => {
+    // The first sts call fails (expired). After the login, it answers another account.
+    const stub = `#!/bin/bash
+echo "aws $*" >> "$STUB_LOG"
+case "$1 $2" in
+  'sts get-caller-identity') [ -f "$STUB_LOG.login" ] && echo 222222222222 || exit 255 ;;
+  'sso login') touch "$STUB_LOG.login" ;;
+esac
+`
+    fs.writeFileSync(path.join(tmp, 'bin', 'aws'), stub, { mode: 0o755 })
+    const { code, out, calls } = run([setup(), 'test', 'echo COMMAND-RAN'])
+    expect(loggedIn(calls)).toHaveLength(1)
+    expect(out).not.toContain('COMMAND-RAN')
+    for (const text of [PROFILE, 'ACCOUNT_ID_TEST', ACCOUNT, '222222222222']) expect(out).toContain(text)
+    expect(code).toBe(1)
+  })
+
+  // Only an account ID can stop the run. Any other answer is no answer: the script logs in, as 1.0.2 did.
+  it.each([
+    ['an empty answer', ''],
+    ['an answer that is no account ID', '"111111111111"']
+  ])('%s from the AWS CLI is no account: the script logs in, then runs the command', (_, answer) => {
+    const stub = `#!/bin/bash
+echo "aws $*" >> "$STUB_LOG"
+[ "$1 $2" = 'sts get-caller-identity' ] && printf '%s\\n' '${answer}'
+exit 0
+`
+    fs.writeFileSync(path.join(tmp, 'bin', 'aws'), stub, { mode: 0o755 })
+    const { code, out, calls } = run([setup(), 'test', 'echo COMMAND-RAN'])
     expect(loggedIn(calls)).toEqual([`aws sso login --profile ${PROFILE}`])
+    expect(out).not.toContain('reaches account')
+    expect(out).toContain('COMMAND-RAN')
+    expect(code).toBe(0)
+  })
+
+  it('the command never sees AWS_AUTHENTICATE_BASH, and a nested copy started with dash still restarts with bash', () => {
+    if (!SH_SHELLS.includes('dash')) return
+    const caller = setup()
+    // An old copy of the template does not unset the variable: the helper must.
+    fs.writeFileSync(caller, fs.readFileSync(caller, 'utf8').replace(/^unset AWS_AUTHENTICATE_BASH$/m, ''))
+    const { code, out } = run([caller, 'test', `dash ${caller} test true`], { STUB_ACCOUNT: ACCOUNT }, 'dash')
+    expect(out).not.toMatch(/Bad substitution|not found/)
+    expect(code).toBe(0)
   })
 
   it('an environment without a profile stops before the command', () => {
@@ -223,13 +274,13 @@ describePosix('sh/assume_role: aws_authenticate.sh runs the aws_assume_role.sh o
   })
 
   // The whole template, with a saved method and a valid SSO session: the command is what the script hands the keys to.
-  function runTemplate({ method, env = {}, command }) {
+  function runTemplate({ method, env = {}, command, shell = 'bash' }) {
     installCore()
     const caller = install(template, 'aws_authenticate.sh', { configured: true })
     fs.writeFileSync(caller, fs.readFileSync(caller, 'utf8').replace('ROLE_NAME=""', 'ROLE_NAME="it-role"'))
     fs.writeFileSync(path.join(project, 'aws_user_identifier.json'), JSON.stringify({ USER_IDENTIFIER: 'XXXalice', AWS_METHOD: method }))
     const sts = { Credentials: { AccessKeyId: 'AKIANEW', SecretAccessKey: 'new-secret', SessionToken: 'new-token' }, AssumedRoleUser: { Arn: `arn:aws:sts::${ACCOUNT}:assumed-role/it-role/s` } }
-    return run([caller, 'test', command], { STUB_ACCOUNT: ACCOUNT, STUB_PROFILES: PROFILE, STUB_STS: JSON.stringify(sts), ...env })
+    return run([caller, 'test', command], { STUB_ACCOUNT: ACCOUNT, STUB_PROFILES: PROFILE, STUB_STS: JSON.stringify(sts), ...env }, shell)
   }
 
   // The AWS SDK for JavaScript v3 uses a profile before the role keys, so the command must not see one.
@@ -241,6 +292,48 @@ describePosix('sh/assume_role: aws_authenticate.sh runs the aws_assume_role.sh o
     expect(/^AWS_ACCESS_KEY_ID=AKIANEW$/m.test(out)).toBe(method === 'export')
     expect(calls.filter((call) => call.startsWith('aws sts assume-role'))[0]).toContain(`--profile ${PROFILE}`)
     expect(code).toBe(0)
+  })
+
+  // A child process cannot set the variables of its terminal: the text must not say so.
+  it('the method menu says that export keys reach the command of this run only', () => {
+    const script = fs.readFileSync(path.join(shDir, 'assume_role', 'aws_assume_role.sh'), 'utf8')
+    expect(script).not.toContain('for the current terminal session')
+    expect(script).not.toContain('lost when the terminal session ends')
+    expect(script).toContain('They reach only the command of this run')
+  })
+
+  it('the credentials method on a first run prints no grep error and no red cross', () => {
+    const { code, out } = runTemplate({ method: 'credentials', command: 'true' })
+    expect(out).not.toContain('grep:')
+    expect(out).not.toContain('No such file')
+    expect(out).not.toContain('Missing AWS credentials in file')
+    expect(code).toBe(0)
+  })
+
+  // The AWS SDK and CLI read the key variables before the shared files.
+  it.each(['credentials', 'export'])('the %s method gives the command its own keys, never the static keys of the shell', (method) => {
+    const env = { AWS_ACCESS_KEY_ID: 'AKIAFAKEFAKEFAKE0000', AWS_SECRET_ACCESS_KEY: 'fake-static', AWS_SESSION_TOKEN: 'fake-static-token' }
+    const { code, out } = runTemplate({ method, env, command: 'env' })
+    expect(out).not.toMatch(/^AWS_ACCESS_KEY_ID=AKIAFAKE/m)
+    expect(out).not.toContain('fake-static')
+    expect(/^AWS_ACCESS_KEY_ID=AKIANEW$/m.test(out)).toBe(method === 'export')
+    if (method === 'credentials') expect(out).toContain('static AWS keys')
+    expect(code).toBe(0)
+  })
+
+  it('the command never sees AWS_AUTHENTICATE_BASH after a dash start', () => {
+    if (!SH_SHELLS.includes('dash')) return
+    const { out } = runTemplate({ method: 'credentials', command: 'env', shell: 'dash' })
+    expect(out).not.toContain('AWS_AUTHENTICATE_BASH')
+  })
+
+  it('AWS CLI 1 stops with the version found and the install page', () => {
+    const { code, out } = runTemplate({ method: 'export', command: 'echo COMMAND-RAN', env: { STUB_AWS_VERSION: '1' } })
+    expect(out).toContain('AWS CLI version 2 is required')
+    expect(out).toContain('1.29.62')
+    expect(out).toContain('https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html')
+    expect(out).not.toContain('COMMAND-RAN')
+    expect(code).toBe(1)
   })
 
   // The exit status of aws sso login was lost, so the script went on to assume the role.

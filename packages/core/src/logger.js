@@ -12,14 +12,23 @@ const toStderr = {
 }
 
 // log prints status lines, always. info prints progress lines, which silent mode hides.
-// Warnings and errors always print. A custom logger needs info, warn and error.
+// Warnings and errors always print. A custom logger needs info (or log), warn and error.
 function createLogger({ logger, silent = false } = {}) {
   const target = logger ?? toStderr
-  const out = typeof target.log === 'function' ? target.log.bind(target) : target.info.bind(target)
+  const progress = typeof target.info === 'function' ? target.info.bind(target) : target.log.bind(target)
+  // The status lines go to log when there is one. winston reads log(level, message), and throws on one text.
+  const status = (...args) => {
+    if (typeof target.log !== 'function') return progress(...args)
+    try {
+      target.log(...args)
+    } catch {
+      progress(...args)
+    }
+  }
   return {
-    log: (...args) => out(...args),
+    log: status,
     info: (...args) => {
-      if (!silent) out(...args)
+      if (!silent) progress(...args)
     },
     warn: (...args) => target.warn(chalk.yellow(...args)),
     error: (...args) => target.error(chalk.red(...args))

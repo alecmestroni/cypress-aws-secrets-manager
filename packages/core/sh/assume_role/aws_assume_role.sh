@@ -15,6 +15,9 @@
 # - USER_IDENTIFIER_PREFIX: A prefix used for identifying users (only one is needed).
 # - USER_IDENTIFIER_SUFFIX: A suffix used for identifying users (only one is needed).
 
+# Old copies of the template keep the marker: unset it here, so the fix reaches them through npm.
+unset AWS_AUTHENTICATE_BASH
+
 ENV=$(echo "$1" | tr '[:lower:]' '[:upper:]')
 # A plain name only: bash evaluates an array subscript in the indirect expansions below, so a name
 # such as TEST[$(command)] would run the command.
@@ -267,7 +270,12 @@ function check_prerequisites {
     # Get the AWS CLI version
     aws_version=$(aws --version 2>&1 | cut -d/ -f2 | cut -d. -f1)
     # Check if AWS CLI version is less than 2 or jq command is not available
-    if ! [[ "$aws_version" =~ ^[0-9]+$ ]] || [ "$aws_version" -lt 2 ] || ! [ -x "$(command -v jq)" ]; then
+    if [[ "$aws_version" =~ ^[0-9]+$ ]] && [ "$aws_version" -lt 2 ]; then
+        log_error "AWS CLI version 2 is required. Found: $(aws --version 2>&1 | head -1 | cut -d' ' -f1)."
+        log_error "Install it from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html"
+        return 1
+    fi
+    if ! [[ "$aws_version" =~ ^[0-9]+$ ]] || ! [ -x "$(command -v jq)" ]; then
         return 1
     fi
 }
@@ -405,8 +413,8 @@ function prompt_for_aws_method {
     # Loop for maximum 5 tries
     for ((tries = 1; tries <= 5; tries++)); do
         printf "\nPlease choose how you want to save the AWS credentials:\n"
-        printf "1. 'export' - Temporarily sets AWS credentials as environment variables for the current terminal session.\n"
-        printf "   NOTE: Credentials set with 'export' are not persistent and will be lost when the terminal session ends.\n"
+        printf "1. 'export' - Sets AWS credentials as environment variables. They reach only the command of this run.\n"
+        printf "   NOTE: A script cannot set the variables of your terminal. The next run assumes the role again.\n"
         printf "2. 'credentials' - Permanently saves the AWS credentials in the AWS credentials file (~/.aws/credentials) under the [default] profile.\n"
         printf "   NOTE: Using 'credentials' replaces the [default] profile each time and keeps the other profiles. Suitable for long-term use or across multiple sessions.\n"
         printf "\nRecommendation: Use 'export' for temporary access, 'credentials' for persistent access.\n"
@@ -470,7 +478,12 @@ function valid_credentials {
     # Check if AWS_METHOD is 'credentials'
     if [[ "$AWS_METHOD" == 'credentials' ]]; then
         # Check if all required AWS credentials exist in ~/.aws/credentials
-        if grep -q "\[default\]" ~/.aws/credentials && grep -q "aws_access_key_id = " ~/.aws/credentials && grep -q "aws_secret_access_key = " ~/.aws/credentials && grep -q "aws_session_token = " ~/.aws/credentials && grep -q "aws_credentials_expiration = " ~/.aws/credentials && grep -q "aws_account_id = " ~/.aws/credentials; then
+        if ! grep -qs "\[default\]" ~/.aws/credentials; then
+            printf "\n"
+            log_info "No [default] profile in ~/.aws/credentials yet. The script logs in to create it."
+            return 1
+        fi
+        if grep -q "aws_access_key_id = " ~/.aws/credentials && grep -q "aws_secret_access_key = " ~/.aws/credentials && grep -q "aws_session_token = " ~/.aws/credentials && grep -q "aws_credentials_expiration = " ~/.aws/credentials && grep -q "aws_account_id = " ~/.aws/credentials; then
             # sed, not grep -P: macOS grep has no Perl regex, so the check always failed there.
             AWS_CREDENTIALS_EXPIRATION=$(sed -n 's/^aws_credentials_expiration = \([0-9][0-9]*\).*/\1/p' ~/.aws/credentials | head -1)
             AWS_ACCOUNT_ID=$(sed -n 's/^aws_account_id = \([0-9][0-9]*\).*/\1/p' ~/.aws/credentials | head -1)
@@ -707,6 +720,16 @@ function check_aws_profiles {
     return 0
 }
 
+# The AWS SDK and CLI read the key variables before the shared files, so static keys of the shell
+# would win over the [default] profile that the credentials method writes.
+function hide_static_keys {
+    [[ "$AWS_METHOD" == "credentials" ]] || return 0
+    if [[ -n "$AWS_ACCESS_KEY_ID$AWS_SECRET_ACCESS_KEY$AWS_SESSION_TOKEN" ]]; then
+        unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
+        log_info "Hid the static AWS keys of your shell from the command: it reads the [default] profile."
+    fi
+}
+
 # Function to set the AWS credentials
 function set_aws_credentials {
     local display_env=$(echo "$ENV" | tr '[:upper:]' '[:lower:]')
@@ -750,6 +773,7 @@ function set_aws_credentials {
         return 1
     }
     log_info "🆔 Using session user '$SESSION_USER' with method '$AWS_METHOD'."
+    hide_static_keys
     write_user_and_method
     # Check if the credentials are valid
     valid_credentials || {

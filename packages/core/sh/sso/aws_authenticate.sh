@@ -21,6 +21,8 @@
 case "${BASH_VERSION:-}:${SHELLOPTS:-}" in
     :* | *posix*) [ -n "${AWS_AUTHENTICATE_BASH:-}" ] || AWS_AUTHENTICATE_BASH=1 exec bash "$0" "$@" ;;
 esac
+# The command must not see the restart marker of the template: a nested copy would skip its own restart.
+unset AWS_AUTHENTICATE_BASH
 
 # Define constants for AWS profiles and account IDs
 AWS_PROFILE_TEST=""

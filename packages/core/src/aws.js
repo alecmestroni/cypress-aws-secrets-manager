@@ -29,15 +29,22 @@ const parseExact = (text) =>
 // An undefined value changes nothing: JSON.stringify would drop the key, and delete it from the secret.
 const definedValues = (values) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
 
-// JSON.stringify drops a function or a Symbol, writes null for NaN and Infinity, and throws on a BigInt. So the
-// stored key would go, or change, without a word. The check runs before the update reads the secret.
+// JSON.stringify drops a function or a Symbol, writes null for NaN and Infinity, throws on a BigInt, and writes {}
+// for these objects. So the stored key would go, or change, without a word. The check runs before the update reads.
+// The tag, not instanceof, also finds an object of another realm, such as a vm context.
+const EMPTY_IN_JSON = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'RegExp', 'Error', 'Promise'])
+const lostInJson = (value) => {
+  const type = typeof value
+  if (type === 'number') return Number.isFinite(value) ? undefined : String(value)
+  if (type === 'function' || type === 'symbol') return `a ${type}`
+  if (type === 'bigint') return 'a BigInt'
+  const tag = type === 'object' && value !== null ? Object.prototype.toString.call(value).slice(8, -1) : undefined
+  return EMPTY_IN_JSON.has(tag) ? `${/^[AEIOU]/.test(tag) ? 'an' : 'a'} ${tag}` : undefined
+}
 function checkJsonValues(values) {
   JSON.stringify(values, (key, value) => {
-    const type = typeof value
-    if (type === 'function' || type === 'symbol' || type === 'bigint' || (type === 'number' && !Number.isFinite(value))) {
-      const what = type === 'number' ? String(value) : `a ${type === 'bigint' ? 'BigInt' : type}`
-      throw new Error(`The value of "${key}" is ${what}, which JSON cannot hold. Pass a text, a number, true, false, null, a list or an object.`)
-    }
+    const what = lostInJson(value)
+    if (what) throw new Error(`The value of "${key}" is ${what}, which JSON cannot hold. Pass a text, a number, true, false, null, a list or an object.`)
     return value
   })
 }
@@ -48,13 +55,14 @@ const settings = {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-const versionOf = (response) => ({ versionId: response?.VersionId, createdDate: response?.CreatedDate?.getTime?.() })
+const versionOf = (response) => ({ versionId: response?.VersionId, createdDate: response?.CreatedDate?.getTime?.(), arn: response?.ARN })
 
 // Secrets Manager can answer a read with the version before the last write, for some seconds. A version that is
 // older than the last write of this machine comes from such a server. The id of the version that the last write
-// replaced tells it also when two dates are equal.
+// replaced tells it also when two dates are equal. A secret of another account has the same lock, not the same ARN.
 const isOlder = (version, last) => {
   if (!last?.versionId || !version?.versionId || version.versionId === last.versionId) return false
+  if (last.arn && version.arn && last.arn !== version.arn) return false
   if (version.versionId === last.previousId) return true
   if (version.createdDate === undefined) return false
   return last.createdDate === undefined || version.createdDate < last.createdDate
@@ -62,6 +70,11 @@ const isOlder = (version, last) => {
 
 // These errors come after a login that worked: the secret, the region or the permissions are wrong.
 const AFTER_LOGIN = new Set(['ResourceNotFoundException', 'AccessDeniedException', 'DecryptionFailure', 'InvalidRequestException', 'InvalidParameterException'])
+// The credentials resolve when the request is signed, and the SDK wraps each login error in CredentialsProviderError.
+// So a raw network error comes from the Secrets Manager endpoint: a region with no endpoint, or no network.
+const NETWORK_CODES = new Set(['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'])
+const unreachable = (err) =>
+  NETWORK_CODES.has(err?.code) && err.name !== 'CredentialsProviderError' && (typeof err.hostname !== 'string' || err.hostname.includes('secretsmanager'))
 
 // The AWS SDK ends each error that needs a new SSO login with this advice.
 const SSO_LOGIN_ADVICE = 'aws sso login'
@@ -70,19 +83,22 @@ const ssoSessionEnded = (err) => typeof err?.message === 'string' && err.message
 // The profile that an attempt logs in with. 'unset' uses the SDK chain, which reads AWS_PROFILE.
 const profileOf = (options, strategy) => ({ profile: options.profile, default: 'default', unset: process.env.AWS_PROFILE })[strategy]
 
+const sessionOf = (profile) => (profile ? `The AWS SSO session of profile "${profile}"` : 'The AWS SSO session')
+const loginCommand = (profile) => {
+  const name = profile && (/^[\w.@+-]+$/.test(profile) ? profile : JSON.stringify(profile))
+  return name ? `${SSO_LOGIN_ADVICE} --profile ${name}` : SSO_LOGIN_ADVICE
+}
+
 // A session that ended is no configuration error. The first line says so, and gives the command to copy.
 function throwSessionEnded(log, profile, details) {
-  const name = profile && (/^[\w.@+-]+$/.test(profile) ? profile : JSON.stringify(profile))
-  const subject = profile ? `The AWS SSO session of profile "${profile}"` : 'The AWS SSO session'
-  const command = name ? `${SSO_LOGIN_ADVICE} --profile ${name}` : SSO_LOGIN_ADVICE
-  throwException(log, `${subject} has ended. Log in again with this command, then start the run again:\n  ${command}\n\n${details}`, 'The AWS SSO session has ended')
+  throwException(log, `${sessionOf(profile)} has ended. Log in again with this command, then start the run again:\n  ${loginCommand(profile)}\n\n${details}`, 'The AWS SSO session has ended')
 }
 
 // Relative paths resolve from baseDir, the folder of the runner configuration.
 const resolveFrom = (options, target) => path.resolve(options.baseDir ?? process.cwd(), target)
 
-async function loadSecrets(options) {
-  validateOptions(options)
+async function loadSecrets(input) {
+  const options = validateOptions(input)
   const log = createLogger(options)
   const { secretName, localDir } = options
 
@@ -110,8 +126,8 @@ async function loadSecrets(options) {
   return secrets
 }
 
-async function updateSecret(options, values) {
-  validateOptions(options)
+async function updateSecret(input, values) {
+  const options = validateOptions(input)
   if (!isPlainObject(values)) {
     throw new Error('The values to merge must be an object of key/value pairs')
   }
@@ -135,7 +151,7 @@ async function updateSecret(options, values) {
         })
       )
       const written = await waitForVersion(client, secretName, response?.VersionId)
-      versions.save(written && { ...written, previousId: merged.version?.versionId })
+      versions.save(written && { arn: response?.ARN, ...written, previousId: merged.version?.versionId })
       // The local copy wins over AWS on the next run, so a stale one would undo the update.
       if (localDir) {
         const jsonFilePath = resolveFrom(options, createFilePath(localDir, secretName))
@@ -220,22 +236,22 @@ async function tryMultiStrategy(options, log) {
       log.info(chalk.red(converter.toOrdinal(attempt) + ' attempt FAILED with ERROR: ') + chalk.white(err.message))
       failures.push(`${strategy}: ${reasonOf(err)}`)
       if (!ended && ssoSessionEnded(err)) ended = { profile: profileOf(options, strategy) }
-      if (!loggedIn && AFTER_LOGIN.has(err?.name)) loggedIn = { strategy, reason: reasonOf(err) }
+      if (!loggedIn && (AFTER_LOGIN.has(err?.name) || unreachable(err))) loggedIn = { strategy, reason: reasonOf(err), unreachable: unreachable(err) }
       continue
     }
     // Outside the try: a secret that does not parse is not a login failure to retry.
     return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString, version: versionOf(response) }
   }
+  // A login that worked tells more than a session that ended, which the run may not need. Its command stays.
+  if (loggedIn) {
+    const problem = loggedIn.unreachable
+      ? `Secrets Manager could not be reached in region ${options.region}: ${loggedIn.reason}\nCheck the region and the network.`
+      : `Secrets Manager did not give the secret "${options.secretName}" in region ${options.region}: ${loggedIn.reason}\nCheck the secret name, the region and the permissions.`
+    const login = ended ? `\n${sessionOf(ended.profile)} has also ended. If the secret is in the account of that profile, log in again with:\n  ${loginCommand(ended.profile)}` : ''
+    throwException(log, `The login of the "${loggedIn.strategy}" strategy worked, but ${problem}${login}\nEvery attempt:\n${failures.join('\n')}`)
+  }
   const reasons = 'All login attempts have been exhausted. Unable to log in using any supported credential strategy.\n' + failures.join('\n')
   if (ended) throwSessionEnded(log, ended.profile, reasons)
-  if (loggedIn) {
-    throwException(
-      log,
-      `The login of the "${loggedIn.strategy}" strategy worked, but Secrets Manager did not give the secret "${options.secretName}" ` +
-        `in region ${options.region}: ${loggedIn.reason}\nCheck the secret name, the region and the permissions. Every attempt:\n` +
-        failures.join('\n')
-    )
-  }
   throwException(log, reasons)
 }
 

@@ -50,6 +50,7 @@ Each wrapper installs the core for you. Install the core yourself only to use it
 - [Write a wrapper for another runner](#write-a-wrapper-for-another-runner)
 - [What you see](#what-you-see)
 - [Security notes](#security-notes)
+- [Changes](#changes)
 
 ## How it works
 
@@ -140,7 +141,7 @@ and `loadSync` in it reuses them: it makes no second AWS call.
 | `localDir` | No | | The folder of the local copy. See [Local copy](#local-copy). |
 | `baseDir` | No | `process.cwd()` | The folder that relative paths start from, and where the search for the configuration file starts. |
 | `silent` | No | `false` | Hides the progress lines. The status line, the warnings and the errors still print. |
-| `logger` | No | stderr | An object with `info`, `warn` and `error`, and optionally `log`. Without it, every line goes to stderr, so stdout carries only the output of your program, such as a JSON report. |
+| `logger` | No | stderr | An object with `info` (or `log`), `warn` and `error` functions, such as `console` or a winston or pino logger. The progress lines go to `info`. The status line goes to `log`, or to `info` when `log` is missing or throws, as the `log` of winston does on a single text. Without a logger, every line goes to stderr, so stdout carries only the output of your program, such as a JSON report. |
 
 `override` and `allowUnsafeKeys` are options of [`publishToEnv`](#put-the-secret-in-processenv). The
 Mocha and Playwright wrappers read them from the same configuration file.
@@ -172,13 +173,17 @@ About the configuration file:
   A `.js` file in a package with `"type": "module"` can use `export default`.
 - A relative `localDir` or `pathToCredentials` starts from the folder of the file.
 - A missing `secretName` or `region`, or an unknown strategy, stops with an error that names the key
-  and where to set it. A blank string counts as missing.
+  and where to set it, with the folders that the search read. A blank string counts as missing.
 - An option of the wrong type stops in the same way, such as `"silent" must be true or false, not a
-  string`. The paths, names and `strategy` take a string, `silent` and `override` take `true` or
-  `false`, and `allowUnsafeKeys` takes a list of names.
+  string`. The paths and names take a string, `strategy` takes one of the strategy names, `silent` and
+  `override` take `true` or `false`, `allowUnsafeKeys` takes a list of names, and `logger` takes an
+  object with `info` (or `log`), `warn` and `error` functions.
+- `false` turns off a path, a name or `baseDir`: the option counts as not set. So
+  `localDir: !process.env.CI && '.secrets'` keeps a local copy outside CI only. A `false` in your code
+  also turns off the value of the configuration file.
 
 ```text
-"secretName" is missing. Set it in one of: aws-secrets.config.js, aws-secrets.config.cjs, aws-secrets.config.mjs, aws-secrets.config.json in the base folder or a parent folder; the options passed to loadSecrets(); the environment variable AWS_SECRETS_NAME.
+"secretName" is missing. Set it in one of: aws-secrets.config.js, aws-secrets.config.cjs, aws-secrets.config.mjs, aws-secrets.config.json in "/work/app/e2e" or a parent folder up to "/work/app"; the options passed in code; the environment variable AWS_SECRETS_NAME.
 ```
 
 `loadSecrets` and `updateSecret` take the options as you give them: they read no file and no variable.
@@ -199,7 +204,9 @@ Call `resolveOptions` first, as the [quick start](#quick-start) does.
 - `multi` moves on after any error, also when the login works and the secret does not exist. A later
   attempt can then read the secret with other credentials. When no attempt gets the secret and a login
   worked, the error says so: it names the strategy, the secret, the region and the AWS error, such as
-  `ResourceNotFoundException`.
+  `ResourceNotFoundException`. A region where Secrets Manager cannot be reached, such as a region with a
+  typo, gives the network error, such as `ENOTFOUND`. When another attempt finds an AWS SSO session
+  that has ended, the error also gives its login command, for a secret in the account of that profile.
 - With `unset`, `AWS_PROFILE` wins over the key variables: the AWS SDK for JavaScript skips the keys
   when a profile is set.
 
@@ -253,7 +260,7 @@ your command:
 
 | Method | Your settings file | The login script that it runs |
 | --- | --- | --- |
-| AWS SSO | `sh/sso/aws_authenticate.sh` | `sh/sso/aws_sso.sh`: checks your SSO session, and logs you in when it has ended. |
+| AWS SSO | `sh/sso/aws_authenticate.sh` | `sh/sso/aws_sso.sh`: checks your SSO session, and logs you in when it has ended. It stops when the profile reaches another account than `ACCOUNT_ID_<ENV>`. |
 | Assume role | `sh/assume_role/aws_authenticate.sh` | `sh/assume_role/aws_assume_role.sh`: assumes the role of the environment, and logs you in when needed. |
 
 **1. Copy the settings file into your project once**, then fill it in and commit it:
@@ -305,14 +312,18 @@ About the assume-role script:
 - It checks its tools before it reads your AWS profiles. jq and the AWS CLI 2 are required: the
   script asks before it installs one with Homebrew, or jq with `apt-get` on a Linux without Homebrew.
   It never runs a downloaded installer script, so it does not install Homebrew or Node.js: it says
-  where to get them. The login needs no Node.js 22, so an older Node.js gives a warning only.
+  where to get them. The login needs no Node.js 22, so an older Node.js gives a warning only. With the
+  AWS CLI 1, it stops, names the version that it found and gives the install page of the AWS CLI 2.
 - It asks for your identifier. With `USER_IDENTIFIER_PREFIX`, the identifier must start with one of
   the prefixes. With `USER_IDENTIFIER_SUFFIX`, it must end with one of the suffixes. The check ignores
   case, and reads each prefix or suffix as text.
 - It keeps your user name and your choice of method in `aws_user_identifier.json`, next to your copy
   of `aws_authenticate.sh`. The file is personal: add it to `.gitignore`.
 - Its `credentials` method replaces the `[default]` profile of `~/.aws/credentials`, keeps the other
-  profiles, and keeps the file readable by its owner only.
+  profiles, and keeps the file readable by its owner only. Your command reads that profile: the script
+  hides the AWS key variables of your shell from it, because the AWS SDK reads those first.
+- Its `export` method gives the role keys to the command of that run only. A script cannot set the
+  variables of your terminal, so the next run assumes the role again.
 - On WSL, when the AWS CLI cannot open a browser, open the URL that it prints. The script then offers
   to install `wslu`, which opens the Windows browser at the next login. The script edits no shell
   startup file, except the `BROWSER` line of `~/.bashrc` that you accept on WSL.
@@ -332,10 +343,15 @@ the next run. With `kmsKeyId`, it sends that KMS key with the new value.
 
 - A key whose value is `undefined` stays as it is. A `null` value is stored as `null`.
 - Each value must be one that JSON holds: a text, a number, `true`, `false`, `null`, a list or an
-  object. A function, a Symbol, a BigInt, `NaN` or `Infinity` stops the update before any AWS call,
-  with an error that names the key. A `Date` is stored as its JSON text.
+  object. A function, a Symbol, a BigInt, `NaN`, `Infinity`, or an object that JSON writes as `{}`,
+  such as a `Map`, a `Set`, a `RegExp`, an `Error` or a `Promise`, stops the update before any AWS
+  call, with an error that names the key. A `Date` is stored as its JSON text.
+- The merge replaces each top-level key as a whole, also when it holds an object:
+  `{ db: { host: 'new-host' } }` removes the other keys of the stored `db`. To change one key inside an
+  object, pass the whole object, such as `{ db: { ...secrets.db, host: 'new-host' } }`.
 - The keys that you do not change keep their stored text, numbers too: `1.0` stays `1.0`, and a large
-  integer keeps every digit.
+  integer keeps every digit. This needs `JSON.rawJSON`, which Node 22 has: Node 20 writes such numbers
+  again in their JavaScript form.
 - The updates of one secret run one at a time on the same machine: in one process, and across the
   processes of the machine, such as parallel workers. The name and the full ARN of a secret share the
   lock. A waiting update stops after 120 seconds, with an error that names the lock folder in the temp
@@ -343,7 +359,8 @@ the next run. With `kmsKeyId`, it sends that KMS key with the new value.
 - For some seconds after a write, Secrets Manager can still answer a read with the version before it.
   So `updateSecret` waits until a read returns the version that it wrote, for up to 10 seconds. During
   the next minute, an update on the same machine reads again while it gets an older version. If it
-  still gets one after 10 seconds, it stops with an error, before it writes, so no key goes.
+  still gets one after 10 seconds, it stops with an error, before it writes, so no key goes. It knows
+  the secret by its ARN, so a secret of the same name in another AWS account does not wait.
 - Two machines that update the same secret at the same time can still lose one of the merges, such as
   two CI jobs. Let one job at a time update a secret.
 
@@ -354,9 +371,11 @@ and the next runs read the file and make no AWS call. It helps when your AWS log
 the whole test session, such as an assume-role chain limited to one hour, and to work offline.
 
 - The file is `<localDir>/<secret name>.json`: `my-team/e2e` gives `.secrets/my-team/e2e.json`. A full
-  ARN gives the secret name with its random suffix, such as `my-secret-AbCdEf.json`. A secret name
-  cannot place the file outside `localDir`. The path is normalized, so the names `a//b`, `a/./b` and
-  `a/x/../b` share the file of `a/b`.
+  ARN gives the file of its secret name, without the random suffix, so a load by ARN and a load by
+  name share one copy. A secret name cannot place the file outside `localDir`.
+- The path is normalized, so the names `a//b`, `a/./b`, `a/x/../b` and `/a/b` share the file of `a/b`.
+  On a disk that ignores case, as macOS and Windows do by default, `A/B` shares it too. Secrets
+  Manager keeps these names apart: do not load two of them with one `localDir`.
 - The file holds the secret in clear text, readable by your user only: mode `0600`, and `0700` for a
   folder that the core creates. A folder that exists keeps its mode. A copy that an older version
   wrote readable by other users becomes owner-only at its next read, and before `updateSecret` writes
@@ -372,7 +391,8 @@ the whole test session, such as an assume-role chain limited to one hour, and to
 core.publishToEnv(secrets, {
   source: options, // writes the region and the name to AWS_SECRETS_SOURCE
   override: false, // true replaces a variable that holds another value
-  allowUnsafeKeys: [] // the keys that make programs run code, to put in process.env all the same
+  allowUnsafeKeys: [], // the keys that make programs run code, to put in process.env all the same
+  onSkip: (key, reason) => {} // called for each key that stays out
 })
 ```
 
@@ -391,7 +411,10 @@ core.publishToEnv(secrets, {
 - The keys `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE`, in any case, stay out: the core sets these
   variables itself.
 - A key that makes programs run code stays out, unless `allowUnsafeKeys` lists it.
-- It returns the names of the keys it skipped. Each one stays in `AWS_SECRETS_JSON`.
+- It returns the names of the keys it skipped. Each one stays in `AWS_SECRETS_JSON`. `onSkip` gets
+  the reason of each: `'invalid'` for a name or a value that cannot go in `process.env`, or a reserved
+  name, `'unsafe'` for a key that makes programs run code, and `'set'` for a variable that holds
+  another value. Only `'set'` yields to `override`.
 - AWS limits a secret to 64 KB, and one variable holds 128 KB on Linux, so child processes start with
   any secret.
 - `AWS_SECRETS_JSON` holds one secret: a second `publishToEnv()` replaces it.
@@ -417,11 +440,11 @@ secret can set a variable in every process that loads it: give that access only 
 
 | Function | What it does |
 | --- | --- |
-| `resolveOptions(options?, { env }?)` | Merges the configuration file, `options` and the environment variables. Then it checks `secretName`, `region`, `strategy` and the type of each option, and makes `baseDir` absolute. |
+| `resolveOptions(options?, { env }?)` | Merges the configuration file, `options` and the environment variables. Then it checks `secretName`, `region`, `strategy` and the type of each option, makes `baseDir` absolute, and drops the options that `false` turns off. |
 | `loadSecrets(options)` | Returns the secret as an object: from the local copy when it exists, else from AWS, and then writes the local copy. |
 | `loadSync(options?)` | Resolves the options and loads the secret in a child Node process, and waits for it. Returns `{ reused: true }` when this process or a parent process already published the secret of the same name and region, else `{ reused: false, secrets, options }`. The child writes its logs to the same stderr, and sends the secret back on a private pipe. The options cannot hold a `logger`, because a function cannot reach the child. |
 | `updateSecret(options, values)` | Merges `values` into the stored secret and into the local copy. Returns the response of AWS. |
-| `publishToEnv(secrets, { source, override, allowUnsafeKeys, env }?)` | Puts the secret in `process.env`, or in `env`. Returns the names of the skipped keys. |
+| `publishToEnv(secrets, { source, override, allowUnsafeKeys, onSkip, env }?)` | Puts the secret in `process.env`, or in `env`. Returns the names of the skipped keys, and gives the reason of each to `onSkip`. |
 | `readSecrets({ env }?)` | Returns the secret that this process published, else parses the `AWS_SECRETS_JSON` that a parent process left, else `undefined`. |
 | `hasSecrets({ env }?)` | Says whether `readSecrets()` finds a secret. |
 | `hasSecretsFor(options, { env }?)` | Says whether this process or a parent process published the secret of the same name and region. |
@@ -433,7 +456,8 @@ secret can set a variable in every process that loads it: give that access only 
 | `STRATEGIES`, `CONFIG_FILES`, `ENV_OPTIONS`, `JSON_VARIABLE`, `SOURCE_VARIABLE`, `separator` | The constants that the wrappers share. |
 
 The types are in [`index.d.ts`](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/index.d.ts).
-They use the types of the AWS SDK, so a TypeScript project needs `@types/node`.
+They need neither the Node types nor the AWS SDK types: the package declares
+`UpdateSecretCommandOutput`, the result of `updateSecret`, and it fits the AWS SDK type of the same name.
 
 ## Write a wrapper for another runner
 
@@ -497,6 +521,11 @@ ERROR: The AWS SSO session of profile "my-sso-profile" has ended. Log in again w
 - Keep credentials files outside the repository. Prefer AWS SSO profiles.
 - Who can write the secret can set a variable in every process that loads it: give that access only to
   people you trust.
+
+## Changes
+
+The [changelog](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/CHANGELOG.md)
+lists the changes of each version.
 
 ## License
 

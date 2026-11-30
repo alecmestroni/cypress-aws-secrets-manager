@@ -15,13 +15,16 @@ For a Cypress user, the upgrade takes three steps:
 
 `cypress.config.js`, `getSecretFromAWS`, the `updateSecret` task and every environment variable stay
 the same. The package also exports `updateSecret`, to call in Node: 2.x exported `getSecretFromAWS`
-only. The TypeScript types are stricter: see [Types](#types).
+only. The TypeScript types are stricter: see [Types](#types). A config that sets both config names
+now loads another secret: see [Behaviour changes from the review](#behaviour-changes-from-the-review).
 
 ## Node 22
 
 Node 20 reached its end of life in April 2026.
 The AWS SDK releases published after the first week of January 2027 need Node 22. 3.0.0 accepts every later SDK release.
-On an older Node, npm prints an engine warning, and the SDK can fail at run time.
+On an older Node, npm prints an engine warning, and the SDK can fail at run time. On Node 20,
+`updateSecret` also writes the numbers that it does not change again in their JavaScript form: `1.50`
+becomes `1.5`, and an integer larger than 2^53 loses its last digits.
 
 ## Login scripts
 
@@ -92,6 +95,9 @@ If a script or a test of yours matches the text that the plugin prints, check th
   followed by `aws sso login --profile <profile>`.
 - An unknown `AWS_SSO_STRATEGY` fails before any AWS call:
   `Invalid strategy "<value>". Use one of: profile, default, unset, credentials, multi.`
+- A setting of the wrong type fails before any AWS call, and names the setting, such as
+  `"kmsKeyId" must be a text, not a number` or `AWS_SECRETS_LOCAL_DIR must be a folder name, not true.`
+  `false` counts as not set, as in 2.x.
 - A missing local copy prints one line, `Local copy not found: fetching the secret from AWS Secrets Manager.`,
   then fetches the secret.
 - An error about the local copy names the file: `Cannot read the local copy "<path>"`,
@@ -111,6 +117,8 @@ If a script or a test of yours matches the text that the plugin prints, check th
   `Node.js <version> is older than 22.`
 - When a `multi` login works and Secrets Manager does not give the secret, the error says so:
   `The login of the "<strategy>" strategy worked, but Secrets Manager did not give the secret "<name>" in region <region>: <AWS error>`.
+  When Secrets Manager cannot be reached, the error says
+  `The login of the "<strategy>" strategy worked, but Secrets Manager could not be reached in region <region>: <network error>`.
 - A credentials file that lacks a key fails with
   `The credentials file "<path>" lacks: <keys>. It needs accessKeyId and secretAccessKey.`
 - A JavaScript credentials file that does not run fails with the kind of the error and its line, never
@@ -118,7 +126,8 @@ If a script or a test of yours matches the text that the plugin prints, check th
 - A secret that holds valid JSON, but no object, names what it holds, such as
   `Secret "<name>" is not a JSON object of key/value pairs: it holds a JSON array`.
 - `updateSecret` stops before any AWS call on a value that JSON cannot hold:
-  `The value of "<key>" is NaN, which JSON cannot hold.`
+  `The value of "<key>" is NaN, which JSON cannot hold.` A `Map`, a `Set` and the other objects that
+  JSON writes as `{}` stop too: `The value of "<key>" is a Map, which JSON cannot hold.`
 
 ## Types
 
@@ -137,8 +146,14 @@ In a TypeScript config:
 3.0.0 also holds the fixes of a full review of 2.3.4. The [changelog](CHANGELOG.md) lists them
 all. These ones can change what you see:
 
-- **A secret named by ARN** gets a new local copy file name, because the name now keeps the random
-  suffix of the ARN. The first run downloads the secret again into the new file. Delete the old file.
+- **A secret named by ARN** gets the local copy file of its name, without the random suffix of the
+  ARN: `arn:aws:secretsmanager:<region>:<account>:secret:my-team/e2e-AbCdEf` gives `my-team/e2e.json`,
+  the file that a load by name uses. 2.x cut the name at its first hyphen, so two secrets could share
+  one file. For a name with a hyphen, the first run downloads the secret again into the new file:
+  delete the old file. 3.0.0 to 3.0.2 kept the random suffix in the file name.
+- **Both config names set.** When `config.env` holds `AWS_SECRET_MANAGER_CONFIG` and the old
+  `awsSecretsManagerConfig`, the new name wins. 2.3.4 used the old name, and no version warns. Keep one
+  of them.
 - **A plaintext secret**, or a JSON value that is not an object, fails with a clear error. The
   message never quotes the value.
 - **Silent mode** (`ENV_LOG_MODE=silent`) also hides the progress lines.

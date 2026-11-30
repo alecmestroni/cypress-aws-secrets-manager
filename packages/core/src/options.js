@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { STRATEGIES, isPlainObject, stripBom, wrongType } = require('./validate')
+const { STRATEGIES, isPlainObject, stripBom, wrongType, withoutOff } = require('./validate')
 const { loadModule } = require('./load-module')
 
 // The first file found wins. A .mjs file loads through import().
@@ -20,10 +20,12 @@ const ENV_OPTIONS = Object.freeze({
   AWS_SECRETS_LOCAL_DIR: 'localDir'
 })
 
-// Every message names the places where the value can be set, so the reader knows where to fix it.
-const placesFor = (key) => {
+// Every message names the places where the value can be set, so the reader knows where to fix it. The folders
+// are the ones that the search read: it stops at searchTop(), also when a parent folder holds a file.
+const placesFor = (key, { baseDir, top }) => {
   const variable = Object.keys(ENV_OPTIONS).find((name) => ENV_OPTIONS[name] === key)
-  const places = [`${CONFIG_FILES.join(', ')} in the base folder or a parent folder`, 'the options passed to loadSecrets()']
+  const folders = baseDir === top ? `the folder "${baseDir}"` : `"${baseDir}" or a parent folder up to "${top}"`
+  const places = [`${CONFIG_FILES.join(', ')} in ${folders}`, 'the options passed in code']
   if (variable) places.push(`the environment variable ${variable}`)
   return places.join('; ')
 }
@@ -46,8 +48,7 @@ const searchTop = (baseDir) => {
 }
 
 // A Playwright config often sits in a subfolder, so the search goes up to searchTop().
-const findConfigFile = (baseDir) => {
-  const top = searchTop(baseDir)
+const findConfigFile = (baseDir, top) => {
   for (let dir = baseDir; ; dir = path.dirname(dir)) {
     const name = CONFIG_FILES.find((file) => fs.existsSync(path.join(dir, file)))
     if (name) return path.join(dir, name)
@@ -98,28 +99,31 @@ const readEnvOptions = (env) => {
 
 // The type check comes first: a number is set, not missing. It also checks override and allowUnsafeKeys, which
 // the wrappers read from the same file, so a wrong value fails before the secret loads.
-const validate = (options) => {
+const validate = (options, search) => {
   const typeError = wrongType(options)
-  if (typeError) throw new Error(`${typeError}. Set it in one of: ${placesFor(typeError.match(/^"(\w+)"/)[1])}.`)
+  if (typeError) throw new Error(`${typeError}. Set it in one of: ${placesFor(typeError.match(/^"(\w+)"/)[1], search)}.`)
   for (const key of ['secretName', 'region']) {
     if (typeof options[key] !== 'string' || !options[key].trim()) {
-      throw new Error(`"${key}" is missing. Set it in one of: ${placesFor(key)}.`)
+      throw new Error(`"${key}" is missing. Set it in one of: ${placesFor(key, search)}.`)
     }
   }
   if (options.strategy !== undefined && !STRATEGIES.includes(options.strategy)) {
-    throw new Error(`"strategy" must be one of ${STRATEGIES.join(', ')}, not "${options.strategy}". Set it in one of: ${placesFor('strategy')}.`)
+    throw new Error(`"strategy" must be one of ${STRATEGIES.join(', ')}, not "${options.strategy}". Set it in one of: ${placesFor('strategy', search)}.`)
   }
 }
 
-// Order, lowest first: the file, the options passed in code, the environment.
+// Order, lowest first: the file, the options passed in code, the environment. false turns a setting off after the
+// merge, so a false in code also turns off the value of the file.
 async function resolveOptions(options = {}, { env = process.env } = {}) {
-  if (options?.baseDir != null && typeof options.baseDir !== 'string') throw new Error('"baseDir" must be a text: the path of a folder.')
-  const baseDir = path.resolve(options?.baseDir ?? process.cwd())
-  const filePath = findConfigFile(baseDir)
+  const base = options?.baseDir === false ? undefined : options?.baseDir
+  if (base != null && typeof base !== 'string') throw new Error('"baseDir" must be a text: the path of a folder.')
+  const baseDir = path.resolve(base ?? process.cwd())
+  const top = searchTop(baseDir)
+  const filePath = findConfigFile(baseDir, top)
   const fromFile = filePath ? anchorPaths(await readConfigFile(filePath), path.dirname(filePath), baseDir) : {}
-  const resolved = { ...defined(fromFile), ...defined(options), ...readEnvOptions(env), baseDir }
-  validate(resolved)
-  return resolved
+  const merged = { ...defined(fromFile), ...defined(options), ...readEnvOptions(env), baseDir }
+  validate(merged, { baseDir, top })
+  return withoutOff(merged)
 }
 
 module.exports = { resolveOptions, CONFIG_FILES, ENV_OPTIONS }
