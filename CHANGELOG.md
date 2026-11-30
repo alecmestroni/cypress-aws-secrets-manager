@@ -3,6 +3,79 @@
 Each package has its own version number. An entry names each package that it releases, with its
 version.
 
+## aws-secrets-manager-core 1.0.2, mocha-aws-secrets-manager 1.0.2, playwright-aws-secrets-manager 1.0.2, cypress-aws-secrets-manager 3.0.2
+
+Fixes for the bugs that four new reviews of the published 1.0.1 and 3.0.1 found. Each bug was
+reproduced on the published version first, and each fix has a test that fails on 1.0.1.
+
+### aws-secrets-manager-core 1.0.2
+
+- `updateSecret` no longer loses a merge when Secrets Manager answers a read with the version before
+  the last write, as it can for some seconds after the write. The reviews measured it on AWS: up to 7
+  of 20 reads right after an update. An update now waits until a read returns the version that it
+  wrote. For the next minute, an update on the same machine reads again while it gets an older version,
+  and stops before it writes if it still gets one after 10 seconds. It tells the version that the last
+  update replaced by its id, also when two versions have the same date.
+- A stale lock goes to one process only. With 1.0.1, the processes that found the lock of a killed
+  update at the same moment could all take it, and their merges overlapped.
+- The name and the full ARN of a secret share one update lock. With 1.0.1, an update by name and one by
+  ARN ran at the same time.
+- With `multi`, a login that works on a missing secret, or on a secret that the role cannot read, gives
+  an error that says so. It names the strategy, the secret, the region and the AWS error, such as
+  `ResourceNotFoundException`. 1.0.1 said "Unable to log in".
+- A `.js`, `.cjs` or `.mjs` credentials file that does not run gives the kind of the error and its line,
+  never the text of the error. 1.0.1 printed the text, and a syntax or reference error quotes the file,
+  so part of a key.
+- `updateSecret` stops before any AWS call on a value that JSON cannot hold: a function, a Symbol, a
+  BigInt, `NaN` or `Infinity`. 1.0.1 removed the stored key, or wrote `null`, without a word.
+- An option of the wrong type gives an error that names the option and the type, before any AWS call,
+  such as `"silent" must be true or false, not a string`. 1.0.1 read the text `'false'` as true. It
+  sent a number as `secretName` to AWS from `loadSecrets`, and called it `"secretName" is missing` in
+  `resolveOptions`. A number as `baseDir` stopped `resolveOptions` with an error of Node.
+  `resolveOptions` also checks `override` and `allowUnsafeKeys`, so a wrong value in the configuration
+  file stops the wrappers before the secret loads.
+- `isPlainObject` is false for a `Map` or a `Date`. So `updateSecret` refuses a `Map`, whose entries
+  1.0.1 dropped.
+- A secret that holds valid JSON but no object, such as a list, says what it holds. 1.0.1 called it
+  plaintext.
+- With `multi`, a credentials file that lacks a key prints one error block. 1.0.1 printed two.
+- The log says `profile: none set` when no profile is set. 1.0.1 printed `profile: undefined`.
+- The assume-role login script:
+  - runs your command with the role. With 1.0.1, an `AWS_PROFILE` that the shell exports stayed set,
+    and the AWS SDK used the profile, not the role keys.
+  - stops when the SSO login fails. 1.0.1 went on, and asked for a role without a login.
+  - reuses the valid credentials of the environment in export mode. 1.0.1 never saw them.
+  - prints the minutes that the credentials have left. 1.0.1 printed them modulo one hour.
+- The types: `resolveOptions` takes and returns `override` and `allowUnsafeKeys`, as the type
+  `ResolvedOptions`.
+
+### mocha-aws-secrets-manager 1.0.2 and playwright-aws-secrets-manager 1.0.2
+
+- After `updateSecret`, `process.env`, `getSecrets()` and `AWS_SECRETS_JSON` hold what AWS stores. A key
+  with an `undefined` value stays as it is: 1.0.1 removed it from the process, while AWS kept it. A
+  `Date` becomes its JSON text, and an `undefined` value inside an object goes, as in AWS.
+- The warnings quote each key name, so an empty name shows.
+- `updateSecret` returns `Promise<UpdateSecretCommandOutput>` in the types. 1.0.1 declared
+  `Promise<object>`.
+- Both depend on `aws-secrets-manager-core` ^1.0.2.
+
+### cypress-aws-secrets-manager 3.0.2
+
+- Depends on `aws-secrets-manager-core` ^1.0.2, so it gets every core fix above.
+
+### Documentation
+
+- The login scripts expand a `*` in the command to file names, so a `--spec` pattern runs fewer specs.
+  Put such a command in an npm script.
+- Core: in a package with `"type": "module"`, name the quick-start files `.cjs`. `checkOnMandatoryKeys`
+  counts a falsy value as missing. Two secret names that normalize to the same path share one local
+  copy.
+- Mocha: in a package with `"type": "module"`, use `.mocharc.cjs`, or `--require`.
+- Cypress: Cypress reads `--env AWS_SECRETS_LOCAL_DIR=1e3` as the number 1000. Under dash, an old SSO
+  login copy runs the command without a login.
+- MIGRATION.md: the assume-role script warns about an old Node.js, and goes on. `updateSecret` is a new
+  export of the Cypress package. The new messages are listed.
+
 ## aws-secrets-manager-core 1.0.1, mocha-aws-secrets-manager 1.0.1, playwright-aws-secrets-manager 1.0.1, cypress-aws-secrets-manager 3.0.1
 
 Fixes for the bugs that four reviews of the published packages found. Each bug was reproduced on the

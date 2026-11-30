@@ -83,9 +83,17 @@ export interface ResolveEnvironment {
  * The file is the first one found in baseDir, then in each parent folder up to the repository root (the folder
  * with .git). Outside a repository, the search stops at the nearest folder with package.json, else at baseDir.
  * A relative path in a file of a parent folder starts from that folder.
- * Validates secretName, region and strategy. baseDir becomes absolute.
+ * Validates secretName, region and strategy, and the type of each option. baseDir becomes absolute.
  */
-export function resolveOptions(options?: Partial<CoreOptions>, environment?: ResolveEnvironment): Promise<CoreOptions>
+export function resolveOptions(options?: Partial<ResolvedOptions>, environment?: ResolveEnvironment): Promise<ResolvedOptions>
+
+/** The options of resolveOptions: also the publishToEnv options of the same configuration file. */
+export interface ResolvedOptions extends CoreOptions {
+  /** For publishToEnv. The Mocha and Playwright wrappers read it from the configuration file. */
+  override?: boolean
+  /** For publishToEnv. The Mocha and Playwright wrappers read it from the configuration file. */
+  allowUnsafeKeys?: string[]
+}
 
 export interface PublishOptions extends ResolveEnvironment {
   /** Replace variables that someone else set. Default false. */

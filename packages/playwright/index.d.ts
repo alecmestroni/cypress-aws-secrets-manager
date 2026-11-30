@@ -1,3 +1,5 @@
+import type { UpdateSecretCommandOutput } from 'aws-secrets-manager-core'
+
 export interface SecretsOptions {
   /** Secret name or full ARN. */
   secretName?: string
@@ -32,4 +34,4 @@ export function getSecrets(): Record<string, unknown>
  * Merges values into the stored secret and its local copy. When the options name the loaded secret, or when nothing
  * is loaded, it then refreshes the env and the memory of this process. Another secret leaves them as they are.
  */
-export function updateSecret(values: Record<string, unknown>, options?: SecretsOptions): Promise<object>
+export function updateSecret(values: Record<string, unknown>, options?: SecretsOptions): Promise<UpdateSecretCommandOutput>

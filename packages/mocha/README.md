@@ -94,6 +94,10 @@ module.exports = {
 }
 ```
 
+In a package with `"type": "module"`, a `.js` file is an ES module, which has no `require`. There, name
+the file `.mocharc.cjs`, or pass the register on the command line:
+`mocha --require mocha-aws-secrets-manager/register`.
+
 **3. Log in to AWS:**
 
 ```bash
@@ -289,7 +293,8 @@ only when needed, then runs your command:
 The first argument names the environment: `test` picks `AWS_PROFILE_TEST` and `ACCOUNT_ID_TEST`. Use
 letters, digits and `_` only. The second argument is the command, as one argument. The script splits it
 on spaces and runs the words without a shell: quotes inside the command, `&&` and `VAR=value` do not
-work. Put such a command in an npm script, and pass `"npm run <script>"`.
+work, and a `*` expands to the names of the files in the current folder. Put such a command in an npm
+script, and pass `"npm run <script>"`.
 
 - Your copy holds only your settings. It runs the login script of the installed package, so
   `npm update` brings its fixes. Nothing is downloaded at run time.

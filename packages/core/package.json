@@ -1,6 +1,6 @@
 {
   "name": "aws-secrets-manager-core",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Loads an AWS Secrets Manager secret for any test runner: login strategies, a local copy and updates. The engine of cypress-aws-secrets-manager, mocha-aws-secrets-manager and playwright-aws-secrets-manager.",
   "main": "index.js",
   "types": "index.d.ts",

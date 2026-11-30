@@ -55,8 +55,9 @@ The upgrade takes three steps:
 
 1. Use Node 22 or later.
 2. Update the plugin: `npm install --save-dev cypress-aws-secrets-manager@3`.
-3. If you use the login scripts, replace your `aws_authenticate.sh`. A copy made up to 2.3.4 stops and
-   prints the migration steps.
+3. If you use the login scripts, replace your `aws_authenticate.sh`. Under bash, a copy made up to 2.3.4
+   stops and prints the migration steps. Under dash, the `sh` of Debian, Ubuntu and WSL, the old SSO
+   copy runs your command without a login: see MIGRATION.md.
 
 Your `cypress.config.js`, `getSecretFromAWS`, the `updateSecret` task and every setting stay the same.
 The TypeScript types are stricter, and the package also exports `updateSecret`, to call in Node.
@@ -91,7 +92,9 @@ Cypress 16 included. Only the way your tests read the secrets depends on your Cy
 | before 15.10.0 | `Cypress.env()`: deprecated in 15.10.0, removed in Cypress 16 |
 
 CI tests the plugin on Cypress 15.10.0, the first release with `cy.env()`, on 15.21.2 and on the latest
-release. Before the 3.0.0 release, the end-to-end test also passed on Cypress 13.17.0, 14.5.4 and 16.4.0.
+release. Before the 3.0.0 release, the end-to-end test also passed on Cypress 16.4.0. Before the 3.0.0
+and 3.0.1 releases, the plugin also loaded the secret on Cypress 13.17.0 and 14.5.4, with a spec that
+reads it through `Cypress.env()`.
 
 ## Quick start
 
@@ -179,7 +182,7 @@ The plugin reads four settings from `config.env`:
 | --- | --- | --- | --- |
 | `AWS_SECRET_MANAGER_CONFIG` | Yes | | The secret and how to reach it: see the next table. Without it, the plugin prints a warning and Cypress runs without secrets. |
 | `AWS_SSO_STRATEGY` | No | `multi` | How to get AWS credentials. See [Login strategies](#login-strategies). |
-| `AWS_SECRETS_LOCAL_DIR` | No | | The folder of the local copy. See [Work offline with a local copy](#work-offline-with-a-local-copy). |
+| `AWS_SECRETS_LOCAL_DIR` | No | | The folder of the local copy. See [Work offline with a local copy](#work-offline-with-a-local-copy). Cypress reads `--env AWS_SECRETS_LOCAL_DIR=1e3` as the number 1000, so the folder is `1000`: give a name with a letter, such as `secrets-2024`. |
 | `ENV_LOG_MODE` | No | | `silent` hides the progress lines. The status line, the warnings and the errors still print. |
 
 `AWS_SECRET_MANAGER_CONFIG` holds:
@@ -333,7 +336,8 @@ only when needed, then runs your command:
 The first argument names the environment: `test` picks `AWS_PROFILE_TEST` and `ACCOUNT_ID_TEST`. Use
 letters, digits and `_` only. The second argument is the command, as one argument. The script splits it
 on spaces and runs the words without a shell: quotes inside the command, `&&` and `VAR=value` do not
-work. Put such a command in an npm script, and pass `"npm run <script>"`.
+work, and a `*` expands to the names of the files in the current folder: a `--spec` pattern then runs
+fewer specs, without an error. Put such a command in an npm script, and pass `"npm run <script>"`.
 
 - Your copy holds only your settings. It runs the login script of the installed package, so
   `npm update` brings its fixes. Nothing is downloaded at run time.

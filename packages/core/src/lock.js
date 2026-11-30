@@ -10,14 +10,27 @@ const settings = {
   // A running update takes seconds. An older lock belongs to no running update.
   staleMs: 10 * 60_000,
   // The owner writes its file just after mkdir. A lock without it for this long is left over.
-  ownerlessMs: 30_000
+  ownerlessMs: 30_000,
+  // A waiter holds its claim for an instant. An older claim belongs to a waiter that stopped.
+  claimMs: 10_000,
+  // A read can return an older version for some seconds after a write. After this time, the record does not count.
+  lastWriteMs: 60_000
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-// A secret name is unique in its region only. The hash keeps the name out of the temp folder.
-const lockPathFor = ({ secretName, region }) => {
-  const id = crypto.createHash('sha256').update(JSON.stringify([region, secretName])).digest('hex').slice(0, 24)
+// A full ARN holds the region, and the name with a hyphen and six random characters.
+const ARN = /^arn:aws[\w-]*:secretsmanager:([^:]+):[^:]+:secret:(.+?)(?:-[A-Za-z0-9]{6})?$/
+
+// The name and the ARN of one secret share one lock. A secret name is unique in its region only.
+const lockKeyOf = ({ secretName, region }) => {
+  const arn = ARN.exec(secretName)
+  return arn ? [arn[1], arn[2]] : [region, secretName]
+}
+
+// The hash keeps the name out of the temp folder.
+const lockPathFor = (options) => {
+  const id = crypto.createHash('sha256').update(JSON.stringify(lockKeyOf(options))).digest('hex').slice(0, 24)
   return path.join(os.tmpdir(), `aws-secrets-manager-core-${id}.lock`)
 }
 
@@ -41,7 +54,11 @@ const isAlive = (pid) => {
   }
 }
 
-// Returns the owner text of a lock that no running update holds, so the removal can check that it did not change.
+// The system can give the inode of a removed folder to the next one, so the creation time is part of the id.
+const folderId = (stat) => `${stat.ino}:${stat.birthtimeMs}`
+
+// Returns the owner text and the folder of a lock that no running update holds, so the removal can check
+// that it did not change.
 const findStale = (lockPath) => {
   let stat
   try {
@@ -51,20 +68,49 @@ const findStale = (lockPath) => {
   }
   const age = Date.now() - stat.mtimeMs
   const owner = readOwner(lockPath)
-  if (age > settings.staleMs) return { owner }
-  if (owner === undefined) return age > settings.ownerlessMs ? { owner } : undefined
+  const stale = { owner, folder: folderId(stat) }
+  if (age > settings.staleMs) return stale
+  if (owner === undefined) return age > settings.ownerlessMs ? stale : undefined
   const pid = Number(owner.split(' ')[0])
-  return Number.isInteger(pid) && pid > 0 && !isAlive(pid) ? { owner } : undefined
+  return Number.isInteger(pid) && pid > 0 && !isAlive(pid) ? stale : undefined
 }
 
-// False when the lock cannot be removed, such as the lock of another user in a shared temp folder.
-const removeStale = (lockPath, stale) => {
-  if (readOwner(lockPath) !== stale.owner) return true
+const isSameLock = (lockPath, stale) => {
   try {
-    fs.rmSync(lockPath, { recursive: true, force: true })
-    return true
+    return folderId(fs.statSync(lockPath)) === stale.folder && readOwner(lockPath) === stale.owner
   } catch {
     return false
+  }
+}
+
+const removeQuietly = (folder) => {
+  try {
+    fs.rmSync(folder, { recursive: true, force: true })
+  } catch {}
+}
+
+// Waiters can find one stale lock at the same time. Only the waiter that creates the claim removes it, and only
+// when it did not change: else it could remove the new lock of another waiter. 'failed': the lock cannot be
+// removed, such as the lock of another user in a shared temp folder.
+const removeStale = (lockPath, stale) => {
+  const id = crypto.createHash('sha256').update(`${stale.folder} ${stale.owner}`).digest('hex').slice(0, 16)
+  const claim = `${lockPath}-${id}.claim`
+  try {
+    fs.mkdirSync(claim)
+  } catch (err) {
+    if (err.code !== 'EEXIST') return 'failed'
+    try {
+      if (Date.now() - fs.statSync(claim).mtimeMs > settings.claimMs) removeQuietly(claim)
+    } catch {}
+    return 'claimed'
+  }
+  try {
+    if (isSameLock(lockPath, stale)) fs.rmSync(lockPath, { recursive: true, force: true })
+    return 'removed'
+  } catch {
+    return 'failed'
+  } finally {
+    removeQuietly(claim)
   }
 }
 
@@ -93,10 +139,9 @@ async function acquire(lockPath) {
       if (err.code !== 'EEXIST') return undefined
     }
     const stale = findStale(lockPath)
-    if (stale) {
-      if (removeStale(lockPath, stale)) continue
-      return undefined
-    }
+    const removal = stale && removeStale(lockPath, stale)
+    if (removal === 'removed') continue
+    if (removal === 'failed') return undefined
     if (Date.now() > deadline) {
       throw new Error(
         `Another process has been updating this secret for more than ${settings.waitMs / 1000} seconds. ` +
@@ -107,10 +152,35 @@ async function acquire(lockPath) {
   }
 }
 
+// The version that the last update on this machine wrote. A read that returns an older version comes from a
+// server that does not have that write yet. The file next to the lock gives the record to the other processes.
+const records = new Map()
+const recordPathFor = (lockPath) => lockPath.replace(/\.lock$/, '.version')
+
+const readRecord = (lockPath) => {
+  let fromFile
+  try {
+    fromFile = JSON.parse(fs.readFileSync(recordPathFor(lockPath), 'utf8'))
+  } catch {}
+  const newest = [fromFile, records.get(lockPath)]
+    .filter((record) => typeof record?.savedAt === 'number' && typeof record.versionId === 'string')
+    .sort((a, b) => b.savedAt - a.savedAt)[0]
+  return newest && Date.now() - newest.savedAt < settings.lastWriteMs ? newest : undefined
+}
+
+const saveRecord = (lockPath, version) => {
+  const record = { versionId: version.versionId, createdDate: version.createdDate, previousId: version.previousId, savedAt: Date.now() }
+  records.set(lockPath, record)
+  try {
+    fs.writeFileSync(recordPathFor(lockPath), JSON.stringify(record), { mode: 0o600 })
+  } catch {}
+}
+
 // The tail of the queue of each secret in this process.
 const queues = new Map()
 
-// Runs fn when no other update of the same secret runs, then returns what fn returns.
+// Runs fn when no other update of the same secret runs, then returns what fn returns. fn gets the version that
+// the last update on this machine wrote, and saves the version that it writes.
 async function withSecretLock(options, fn) {
   const lockPath = lockPathFor(options)
   const previous = queues.get(lockPath) ?? Promise.resolve()
@@ -124,7 +194,7 @@ async function withSecretLock(options, fn) {
   try {
     const release = await acquire(lockPath)
     try {
-      return await fn()
+      return await fn({ last: readRecord(lockPath), save: (version) => version?.versionId && saveRecord(lockPath, version) })
     } finally {
       release?.()
     }
@@ -134,4 +204,4 @@ async function withSecretLock(options, fn) {
   }
 }
 
-module.exports = { withSecretLock, lockPathFor, settings }
+module.exports = { withSecretLock, lockPathFor, recordPathFor, settings }

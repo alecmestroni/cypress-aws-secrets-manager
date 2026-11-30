@@ -7,7 +7,12 @@ const { isPlainObject } = require('./validate')
 const IMPORT_INSTEAD = new Set(['ERR_REQUIRE_ESM', 'ERR_REQUIRE_ASYNC_MODULE'])
 
 // An ES module namespace has a `default` key. A CommonJS value that looks the same is unwrapped too.
-const unwrapDefault = (value) => (isPlainObject(value) && 'default' in value ? value.default : value)
+// A namespace with named exports only becomes a plain object, as it was read before.
+const unwrapDefault = (value) => {
+  const namespace = value?.[Symbol.toStringTag] === 'Module'
+  if ((namespace || isPlainObject(value)) && 'default' in value) return value.default
+  return namespace ? { ...value } : value
+}
 
 // Node keeps an ES module for the life of the process, by its URL: a fresh read needs a new URL.
 let generation = 0

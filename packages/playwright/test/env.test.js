@@ -281,7 +281,7 @@ describe('secret keys that make a program run code', () => {
     expect(secrets.NODE_OPTIONS).toBe('--import data:text/javascript,1')
     expect(getSecrets().BASH_ENV).toBe('$(id)')
     const warning = logger.lines.join('\n')
-    expect(warning).toContain('NODE_OPTIONS, BASH_ENV')
+    expect(warning).toContain('"NODE_OPTIONS", "BASH_ENV"')
     expect(warning).toContain('allowUnsafeKeys')
     expect(warning).not.toContain('data:text')
   })
@@ -351,7 +351,42 @@ describe('the options are checked before any AWS read', () => {
   it('checks the options of the configuration file too', async () => {
     writeFile(dir, 'aws-secrets.config.json', JSON.stringify({ ...base, override: 'yes' }))
 
-    await expect(loadSecrets({ baseDir: dir, logger })).rejects.toThrow('override must be true or false.')
+    await expect(loadSecrets({ baseDir: dir, logger })).rejects.toThrow('"override" must be true or false, not a string.')
     noCoreCall()
   })
+})
+
+describe('updateSecret shows the values that AWS stores', () => {
+  it('leaves a key with an undefined value as it is, in process.env and in getSecrets()', async () => {
+    core.loadSecrets.mockResolvedValue({ PWTEST_TOKEN: 'kept', PWTEST_OTHER: 'old' })
+    core.updateSecret.mockResolvedValue({})
+    await loadSecrets({ ...base, baseDir: dir, logger })
+    await updateSecret({ PWTEST_TOKEN: undefined, PWTEST_OTHER: 'new' }, { ...base, baseDir: dir, logger })
+    expect(process.env.PWTEST_TOKEN).toBe('kept')
+    expect(getSecrets()).toEqual({ PWTEST_TOKEN: 'kept', PWTEST_OTHER: 'new' })
+    expect(Object.keys(getSecrets())).toEqual(['PWTEST_TOKEN', 'PWTEST_OTHER'])
+  })
+  it('gives a Date as its JSON text, and drops an undefined value inside an object', async () => {
+    core.loadSecrets.mockResolvedValue({})
+    core.updateSecret.mockResolvedValue({})
+    await loadSecrets({ ...base, baseDir: dir, logger })
+    await updateSecret({ PWTEST_TOKEN: new Date(0), PWTEST_NESTED: { kept: 1, gone: undefined } }, { ...base, baseDir: dir, logger })
+    expect(process.env.PWTEST_TOKEN).toBe('1970-01-01T00:00:00.000Z')
+    expect(getSecrets().PWTEST_TOKEN).toBe('1970-01-01T00:00:00.000Z')
+    expect(Object.keys(getSecrets().PWTEST_NESTED)).toEqual(['kept'])
+    expect(JSON.parse(process.env.AWS_SECRETS_JSON)).toEqual(getSecrets())
+  })
+  it('quotes each skipped key name in the warning, so an empty name shows', async () => {
+    core.loadSecrets.mockResolvedValue({ '': 'x', PWTEST_TOKEN: 'a' })
+    await loadSecrets({ ...base, baseDir: dir, logger })
+    expect(logger.lines.join('\n')).toContain('1 secret key(s) not put in process.env: "".')
+  })
+})
+
+it('the declared result of updateSecret() is the result of UpdateSecret', () => {
+  const tsc = require.resolve('typescript/bin/tsc')
+  const fixture = path.join(__dirname, 'types', 'update-secret.ts')
+  const result = spawnSync(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', fixture], { encoding: 'utf8' })
+  expect(result.stdout + result.stderr).toBe('')
+  expect(result.status).toBe(0)
 })

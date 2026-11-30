@@ -13,8 +13,9 @@ For a Cypress user, the upgrade takes three steps:
 2. Update the plugin: `npm install --save-dev cypress-aws-secrets-manager@3`.
 3. If you use the login scripts, replace your `aws_authenticate.sh`. See [Login scripts](#login-scripts).
 
-`cypress.config.js`, `getSecretFromAWS`, `updateSecret`, the `updateSecret` task and every environment
-variable stay the same. The TypeScript types are stricter: see [Types](#types).
+`cypress.config.js`, `getSecretFromAWS`, the `updateSecret` task and every environment variable stay
+the same. The package also exports `updateSecret`, to call in Node: 2.x exported `getSecretFromAWS`
+only. The TypeScript types are stricter: see [Types](#types).
 
 ## Node 22
 
@@ -106,7 +107,18 @@ If a script or a test of yours matches the text that the plugin prints, check th
   `❌ Invalid environment name "<name>". Use letters, digits and _ only, for example: test`.
 - In suffix mode, the assume-role script says that the identifier must end with a suffix:
   `It must end with one of: <suffixes>.`
-- The assume-role script asks for Node 22: `Version 22 or higher is required.`
+- The assume-role script warns about an old Node.js, and the login goes on:
+  `Node.js <version> is older than 22.`
+- When a `multi` login works and Secrets Manager does not give the secret, the error says so:
+  `The login of the "<strategy>" strategy worked, but Secrets Manager did not give the secret "<name>" in region <region>: <AWS error>`.
+- A credentials file that lacks a key fails with
+  `The credentials file "<path>" lacks: <keys>. It needs accessKeyId and secretAccessKey.`
+- A JavaScript credentials file that does not run fails with the kind of the error and its line, never
+  its text: `Cannot load the credentials file "<path>": SyntaxError at line <n>. Check its JavaScript.`
+- A secret that holds valid JSON, but no object, names what it holds, such as
+  `Secret "<name>" is not a JSON object of key/value pairs: it holds a JSON array`.
+- `updateSecret` stops before any AWS call on a value that JSON cannot hold:
+  `The value of "<key>" is NaN, which JSON cannot hold.`
 
 ## Types
 
