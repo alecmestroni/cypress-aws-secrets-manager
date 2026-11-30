@@ -51,9 +51,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const versionOf = (response) => ({ versionId: response?.VersionId, createdDate: response?.CreatedDate?.getTime?.() })
 
 // Secrets Manager can answer a read with the version before the last write, for some seconds. A version that is
-// older than the last write of this machine comes from such a server.
+// older than the last write of this machine comes from such a server. The id of the version that the last write
+// replaced tells it also when two dates are equal.
 const isOlder = (version, last) => {
   if (!last?.versionId || !version?.versionId || version.versionId === last.versionId) return false
+  if (version.versionId === last.previousId) return true
   if (version.createdDate === undefined) return false
   return last.createdDate === undefined || version.createdDate < last.createdDate
 }
@@ -123,8 +125,8 @@ async function updateSecret(options, values) {
     return await withSecretLock(options, async (versions) => {
       const read = await resolveSecret(options, log)
       const { client } = read
-      const { secretString } = isOlder(read.version, versions.last) ? await readNotOlder(client, secretName, versions.last) : read
-      const updatedSecrets = { ...parseExact(secretString), ...changes }
+      const merged = isOlder(read.version, versions.last) ? await readNotOlder(client, secretName, versions.last) : read
+      const updatedSecrets = { ...parseExact(merged.secretString), ...changes }
       const response = await client.send(
         new UpdateSecretCommand({
           SecretId: secretName,
@@ -132,7 +134,8 @@ async function updateSecret(options, values) {
           ...(kmsKeyId && { KmsKeyId: kmsKeyId })
         })
       )
-      versions.save(await waitForVersion(client, secretName, response?.VersionId))
+      const written = await waitForVersion(client, secretName, response?.VersionId)
+      versions.save(written && { ...written, previousId: merged.version?.versionId })
       // The local copy wins over AWS on the next run, so a stale one would undo the update.
       if (localDir) {
         const jsonFilePath = resolveFrom(options, createFilePath(localDir, secretName))
@@ -162,10 +165,11 @@ async function readNotOlder(client, secretName, last) {
     await sleep(delay)
     const response = await getSecretValue(client, secretName)
     parseSecret(response, secretName)
-    if (!isOlder(versionOf(response), last)) return { secretString: response.SecretString }
+    const read = { secretString: response.SecretString, version: versionOf(response) }
+    if (!isOlder(read.version, last)) return read
     // Without the date of the last write, the read cannot prove it is stale: it goes on, as before.
     if (Date.now() + delay > end) {
-      if (last.createdDate === undefined) return { secretString: response.SecretString }
+      if (last.createdDate === undefined && read.version.versionId !== last.previousId) return read
       throw new Error(
         `Secrets Manager still returns a version of "${secretName}" that is older than the update made on this machine ` +
           `${Math.round((Date.now() - last.savedAt) / 1000)} seconds ago. The update stopped, so it drops no key. Run it again.`

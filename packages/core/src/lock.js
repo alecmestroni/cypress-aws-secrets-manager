@@ -169,7 +169,7 @@ const readRecord = (lockPath) => {
 }
 
 const saveRecord = (lockPath, version) => {
-  const record = { versionId: version.versionId, createdDate: version.createdDate, savedAt: Date.now() }
+  const record = { versionId: version.versionId, createdDate: version.createdDate, previousId: version.previousId, savedAt: Date.now() }
   records.set(lockPath, record)
   try {
     fs.writeFileSync(recordPathFor(lockPath), JSON.stringify(record), { mode: 0o600 })

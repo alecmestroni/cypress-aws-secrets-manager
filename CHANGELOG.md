@@ -14,7 +14,8 @@ reproduced on the published version first, and each fix has a test that fails on
   the last write, as it can for some seconds after the write. The reviews measured it on AWS: up to 7
   of 20 reads right after an update. An update now waits until a read returns the version that it
   wrote. For the next minute, an update on the same machine reads again while it gets an older version,
-  and stops before it writes if it still gets one after 10 seconds.
+  and stops before it writes if it still gets one after 10 seconds. It tells the version that the last
+  update replaced by its id, also when two versions have the same date.
 - A stale lock goes to one process only. With 1.0.1, the processes that found the lock of a killed
   update at the same moment could all take it, and their merges overlapped.
 - The name and the full ARN of a secret share one update lock. With 1.0.1, an update by name and one by

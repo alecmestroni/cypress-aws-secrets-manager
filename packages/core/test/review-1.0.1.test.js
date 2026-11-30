@@ -59,7 +59,7 @@ afterEach(() => {
 const versionedStore = (...texts) => {
   const store = { versions: [], stale: 0, unseen: 0, staleAfterWrite: 0, unseenAfterWrite: 0 }
   const add = (text) => {
-    const created = new Date(1_700_000_000_000 + store.versions.length * 1000)
+    const created = new Date(1_700_000_000_000 + (store.sameDate ? 0 : store.versions.length * 1000))
     store.versions.push({ id: `v${store.versions.length}`, text, created })
     return store.versions.at(-1)
   }
@@ -108,6 +108,18 @@ describe('an update after an update of this machine', () => {
     expect(store.current()).toEqual({ a: '1', added: 'first', other: 'second' })
   })
 
+  it('tells the version before its write by its id, also when the dates are equal', async () => {
+    const options = ownSecret()
+    const store = versionedStore('{"a":"1"}')
+    store.sameDate = true
+    store.staleAfterWrite = 2
+
+    await core.updateSecret(options, { added: 'first' })
+    await core.updateSecret(options, { other: 'second' })
+
+    expect(store.current()).toEqual({ a: '1', added: 'first', other: 'second' })
+  })
+
   it('reads back the version that it wrote, and records its date for the next update', async () => {
     const options = ownSecret()
     const store = versionedStore('{"a":"1"}')
@@ -116,7 +128,7 @@ describe('an update after an update of this machine', () => {
     await core.updateSecret(options, { b: '2' })
 
     expect(versionReads().map((call) => call.args[0].input.VersionId)).toEqual(['v1', 'v1', 'v1'])
-    expect(JSON.parse(fs.readFileSync(recordOf(options), 'utf8'))).toMatchObject({ versionId: 'v1', createdDate: store.versions[1].created.getTime() })
+    expect(JSON.parse(fs.readFileSync(recordOf(options), 'utf8'))).toMatchObject({ versionId: 'v1', createdDate: store.versions[1].created.getTime(), previousId: 'v0' })
   })
 
   it('stops before it writes when the reads stay older than the last update, and names the reason', async () => {
