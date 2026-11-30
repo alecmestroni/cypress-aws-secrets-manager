@@ -6,20 +6,21 @@ const NOT_LOADED =
   "Add import 'playwright-aws-secrets-manager/register' at the top of playwright.config, " +
   "or use globalSetup: require.resolve('playwright-aws-secrets-manager/global-setup')."
 
-// Runs before any AWS read, so a wrong option fails at once and not after the secret loads.
+// Runs before any AWS read, so a wrong option fails at once and not after the secret loads. null counts as not set,
+// as in the core.
 const checkOptions = (options) => {
   if (options !== undefined && !core.isPlainObject(options)) throw new Error(`${PACKAGE}: the options must be an object.`)
   const { override, allowUnsafeKeys } = options ?? {}
-  if (override !== undefined && typeof override !== 'boolean') throw new Error(`${PACKAGE}: override must be true or false.`)
+  if (override != null && typeof override !== 'boolean') throw new Error(`${PACKAGE}: override must be true or false.`)
   const listed = Array.isArray(allowUnsafeKeys) && allowUnsafeKeys.every((key) => typeof key === 'string')
-  if (allowUnsafeKeys !== undefined && !listed) throw new Error(`${PACKAGE}: allowUnsafeKeys must be a list of key names, such as ["NODE_OPTIONS"].`)
+  if (allowUnsafeKeys != null && !listed) throw new Error(`${PACKAGE}: allowUnsafeKeys must be a list of key names, such as ["NODE_OPTIONS"].`)
 }
 
 // `override` and `allowUnsafeKeys` belong to this wrapper, so the core never sees them.
 const splitOptions = (options) => {
   checkOptions(options)
   const { override, allowUnsafeKeys, ...coreOptions } = options
-  return { override: override === true, allowUnsafeKeys, coreOptions }
+  return { override: override === true, allowUnsafeKeys: allowUnsafeKeys ?? undefined, coreOptions }
 }
 
 // The call names the secret it writes. The environment variables choose the secret that loads, not this one.
@@ -40,13 +41,16 @@ const ADVICE = {
     `not put in process.env: ${list}. A variable of the same name holds another value. getSecrets() still returns them. Use override: true to replace those variables.`,
   invalid: (list) => `not put in process.env: ${list}. Their name or value cannot go in process.env, or the name is reserved. getSecrets() still returns them.`
 }
+// A reason that a newer core adds gets the general advice, so it never stops the run.
+const adviceFor = (reason) => ADVICE[reason] ?? ((list) => `not put in process.env: ${list}. getSecrets() still returns them.`)
 const publish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
-  const skipped = { unsafe: [], set: [], invalid: [] }
-  core.publishToEnv(secrets, { override, allowUnsafeKeys, source: coreOptions, onSkip: (key, reason) => skipped[reason].push(key) })
+  const skipped = new Map()
+  const onSkip = (key, reason) => skipped.set(reason, [...(skipped.get(reason) ?? []), key])
+  core.publishToEnv(secrets, { override, allowUnsafeKeys, source: coreOptions, onSkip })
   const log = coreOptions.logger ?? console
-  for (const [reason, keys] of Object.entries(skipped)) {
-    if (keys.length > 0) log.warn(`${PACKAGE}: Skipped ${keys.length} secret key(s) ${ADVICE[reason](names(keys))}`)
-  }
+  // The known reasons first, in a fixed order.
+  const reasons = [...new Set([...Object.keys(ADVICE), ...skipped.keys()])].filter((reason) => skipped.has(reason))
+  for (const reason of reasons) log.warn(`${PACKAGE}: Skipped ${skipped.get(reason).length} secret key(s) ${adviceFor(reason)(names(skipped.get(reason)))}`)
 }
 
 async function loadSecrets(options) {

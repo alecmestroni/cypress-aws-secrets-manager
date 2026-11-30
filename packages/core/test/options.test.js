@@ -161,12 +161,13 @@ describe('search in parent folders', () => {
     })
   })
 
-  it('keeps an absolute path of a parent file, and a relative path from code or the environment', async () => {
+  // A variable comes from the command line, so a relative one starts from the current folder, in every process.
+  it('keeps an absolute path of a parent file and a relative path from code; a relative variable starts from the current folder', async () => {
     const absolute = path.join(path.parse(process.cwd()).root, 'abs', 'secrets')
     const { dir } = makeRepo({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'up', region: 'r1', localDir: absolute }) }, 'ui')
     expect((await resolveOptions({ baseDir: dir }, { env: {} })).localDir).toBe(absolute)
     expect((await resolveOptions({ baseDir: dir, localDir: 'mine' }, { env: {} })).localDir).toBe('mine')
-    expect((await resolveOptions({ baseDir: dir }, { env: { AWS_SECRETS_LOCAL_DIR: 'env-dir' } })).localDir).toBe('env-dir')
+    expect((await resolveOptions({ baseDir: dir }, { env: { AWS_SECRETS_LOCAL_DIR: 'env-dir' } })).localDir).toBe(path.resolve('env-dir'))
   })
 
   it('keeps a relative path of a file in baseDir as it is', async () => {
@@ -221,10 +222,10 @@ describe('environment overrides', () => {
     ['AWS_SECRETS_REGION', 'region', 'us-east-2'],
     ['AWS_SECRETS_PROFILE', 'profile', 'p'],
     ['AWS_SSO_STRATEGY', 'strategy', 'credentials'],
-    ['AWS_SECRETS_LOCAL_DIR', 'localDir', 'cache']
-  ])('%s sets %s', async (variable, key, value) => {
+    ['AWS_SECRETS_LOCAL_DIR', 'localDir', 'cache', path.resolve('cache')]
+  ])('%s sets %s', async (variable, key, value, expected = value) => {
     expect(ENV_OPTIONS[variable]).toBe(key)
-    expect((await resolveOptions(base, { env: { [variable]: value } }))[key]).toBe(value)
+    expect((await resolveOptions(base, { env: { [variable]: value } }))[key]).toBe(expected)
   })
 
   it('ENV_LOG_MODE=silent sets silent: true', async () => {

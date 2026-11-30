@@ -1,6 +1,6 @@
 {
   "name": "playwright-aws-secrets-manager",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Playwright | Load an AWS Secrets Manager secret into process.env and a worker fixture, once, before any worker starts.",
   "main": "index.js",
   "types": "index.d.ts",
@@ -65,7 +65,7 @@
     "node": ">=22"
   },
   "dependencies": {
-    "aws-secrets-manager-core": "^1.0.3"
+    "aws-secrets-manager-core": "^1.0.4"
   },
   "peerDependencies": {
     "@playwright/test": ">=1.40.0"

@@ -298,7 +298,7 @@ describe('updateSecret, with a value that JSON cannot hold', () => {
     ['a BigInt', { stored: 10n }, 'The value of "stored" is a BigInt, which JSON cannot hold.'],
     ['NaN', { stored: NaN }, 'The value of "stored" is NaN, which JSON cannot hold.'],
     ['-Infinity', { stored: -Infinity }, 'The value of "stored" is -Infinity, which JSON cannot hold.'],
-    ['NaN inside an object', { nested: { deep: NaN } }, 'The value of "deep" is NaN, which JSON cannot hold.']
+    ['NaN inside an object', { nested: { deep: NaN } }, 'The value of "nested.deep" is NaN, which JSON cannot hold.']
   ])('%s: stops before it reads, and the stored key stays', async (_, values, message) => {
     sm.on(GetSecretValueCommand).resolves({ SecretString: '{"stored":"keep"}' })
     sm.on(UpdateSecretCommand).resolves({})

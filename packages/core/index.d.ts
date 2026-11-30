@@ -1,11 +1,12 @@
 /**
  * The result of updateSecret: the response of UpdateSecret in the AWS SDK. Declared here, so a project needs neither
- * the AWS SDK types nor the Node types, which the SDK types need. It fits the SDK type of the same name.
+ * the AWS SDK types nor the Node types, which the SDK types need. It copies the SDK type field by field, so the two
+ * fit both ways, also with exactOptionalPropertyTypes.
  */
 export interface UpdateSecretCommandOutput {
-  ARN?: string
-  Name?: string
-  VersionId?: string
+  ARN?: string | undefined
+  Name?: string | undefined
+  VersionId?: string | undefined
   $metadata: {
     httpStatusCode?: number
     requestId?: string
@@ -19,34 +20,36 @@ export interface UpdateSecretCommandOutput {
 /** 'multi' tries profile, default, unset, then credentials. */
 export type Strategy = 'profile' | 'default' | 'unset' | 'credentials' | 'multi'
 
-export interface Logger {
-  info(...args: unknown[]): void
+/**
+ * A logger needs warn, error, and info or log. The progress lines go to info, else to log. The status lines go to
+ * log, else to info. console, pino and winston fit.
+ */
+export type Logger = {
   warn(...args: unknown[]): void
   error(...args: unknown[]): void
-  /** Used for the status lines when present. Otherwise info prints them. */
-  log?(...args: unknown[]): void
-}
+} & ({ info(...args: unknown[]): void; log?(...args: unknown[]): void } | { log(...args: unknown[]): void; info?(...args: unknown[]): void })
 
 export interface CoreOptions {
-  /** Secret name or full ARN. */
+  /** Secret name or ARN. */
   secretName: string
+  /** AWS region name, such as eu-west-1. An ARN uses the region in the ARN. */
   region: string
   /** Default 'multi'. */
-  strategy?: Strategy
-  /** AWS SSO profile, for the 'profile' strategy. */
-  profile?: string
-  /** Credentials JSON or JS file, relative to baseDir or absolute. For the 'credentials' strategy. */
-  pathToCredentials?: string
-  /** Sent with updateSecret only. */
-  kmsKeyId?: string
-  /** Folder of the local copy, relative to baseDir or absolute. The local copy wins over AWS. */
-  localDir?: string
+  strategy?: Strategy | undefined
+  /** AWS SSO profile, for the 'profile' strategy. false: not set. */
+  profile?: string | false | undefined
+  /** Credentials JSON or JS file, relative to baseDir or absolute. For the 'credentials' strategy. false: not set. */
+  pathToCredentials?: string | false | undefined
+  /** Sent with updateSecret only. false: not set. */
+  kmsKeyId?: string | false | undefined
+  /** Folder of the local copy, relative to baseDir or absolute. The local copy wins over AWS. false: no local copy. */
+  localDir?: string | false | undefined
   /** Where the search for the configuration file starts, and the base of relative paths. Default process.cwd(). */
-  baseDir?: string
+  baseDir?: string | false | undefined
   /** Hides the progress lines. Status lines, warnings and errors still print. */
-  silent?: boolean
+  silent?: boolean | undefined
   /** Default: every line goes to stderr. */
-  logger?: Logger
+  logger?: Logger | undefined
 }
 
 export type Secrets = Record<string, unknown>
@@ -64,7 +67,7 @@ export interface CoreLogger {
   error(...args: unknown[]): void
 }
 
-export function createLogger(options?: { logger?: Logger; silent?: boolean }): CoreLogger
+export function createLogger(options?: { logger?: Logger | undefined; silent?: boolean | undefined }): CoreLogger
 
 /** Throws when a key is missing. The log names the keys only, never a value. */
 export function checkOnMandatoryKeys(object: object | undefined, mandatoryKeys: string[], log?: CoreLogger): void
@@ -84,7 +87,7 @@ export const ENV_OPTIONS: Readonly<Record<string, keyof CoreOptions>>
 /** The variable that holds the whole secret as JSON, for the child processes. */
 export const JSON_VARIABLE: 'AWS_SECRETS_JSON'
 
-/** The variable that names the secret in AWS_SECRETS_JSON: its region and name, never a value. */
+/** The variable that names the secret in AWS_SECRETS_JSON: its region, its name and the ARN that AWS gave, never a value. */
 export const SOURCE_VARIABLE: 'AWS_SECRETS_SOURCE'
 
 export interface ResolveEnvironment {
@@ -104,9 +107,9 @@ export function resolveOptions(options?: Partial<ResolvedOptions>, environment?:
 /** The options of resolveOptions: also the publishToEnv options of the same configuration file. */
 export interface ResolvedOptions extends CoreOptions {
   /** For publishToEnv. The Mocha and Playwright wrappers read it from the configuration file. */
-  override?: boolean
+  override?: boolean | undefined
   /** For publishToEnv. The Mocha and Playwright wrappers read it from the configuration file. */
-  allowUnsafeKeys?: string[]
+  allowUnsafeKeys?: string[] | undefined
 }
 
 /** Why publishToEnv skips a key: an invalid or reserved name or a value with a NUL character, an unsafe name, or a variable of another value. */
@@ -114,13 +117,16 @@ export type SkipReason = 'invalid' | 'unsafe' | 'set'
 
 export interface PublishOptions extends ResolveEnvironment {
   /** Replace variables that someone else set. Default false. */
-  override?: boolean
-  /** Called for each skipped key, with the reason. Only 'set' yields to override. */
-  onSkip?: (key: string, reason: SkipReason) => void
+  override?: boolean | undefined
+  /**
+   * Called for each skipped key, with the reason, before publishToEnv returns. Only 'set' yields to override.
+   * A null value is no skip: it stays out of the environment without a call.
+   */
+  onSkip?: ((key: string, reason: SkipReason) => void) | null | undefined
   /** The options that named the secret. Without it, AWS_SECRETS_SOURCE is removed, and no child process reuses the secret. */
-  source?: Pick<CoreOptions, 'secretName' | 'region'>
+  source?: Pick<CoreOptions, 'secretName' | 'region'> | undefined
   /** Unsafe key names to put in the environment all the same, such as ['NODE_OPTIONS']. See isUnsafeEnvName. */
-  allowUnsafeKeys?: string[]
+  allowUnsafeKeys?: string[] | undefined
 }
 
 /**
@@ -142,7 +148,10 @@ export function publishToEnv(secrets: Secrets, options?: PublishOptions): string
  */
 export function isUnsafeEnvName(name: string): boolean
 
-/** True when this process or a parent process published the secret of the same name and region. */
+/**
+ * True when this process or a parent process published the same secret. Two names are the same in the same region.
+ * An ARN is the same only as the ARN that AWS gave for the other call: a name can be a secret of another account.
+ */
 export function hasSecretsFor(source: Partial<Pick<CoreOptions, 'secretName' | 'region'>> | undefined, environment?: ResolveEnvironment): boolean
 
 export type LoadSyncResult =
@@ -151,7 +160,7 @@ export type LoadSyncResult =
 
 /**
  * Resolves the options and loads the secret in a child Node process, and waits for it.
- * reused is true when this process or a parent process already published the secret of the same name and region.
+ * reused is true when this process or a parent process already published the same secret: see hasSecretsFor.
  * The options cannot hold a logger. Publishing stays with the caller.
  */
 export function loadSync(options?: Omit<Partial<CoreOptions>, 'logger'> & { logger?: never } & Record<string, unknown>): LoadSyncResult
@@ -161,5 +170,5 @@ export function readSecrets(environment?: ResolveEnvironment): Secrets | undefin
 
 export function hasSecrets(environment?: ResolveEnvironment): boolean
 
-/** Test helper: forgets the memory, as a new process would. */
+/** Test helper: forgets the memory and the ARNs that AWS gave, as a new process would. */
 export function resetEnvState(): void

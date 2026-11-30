@@ -10,7 +10,9 @@ const { createLogger, separator } = require('./logger')
 const { createFilePath, getLocalSecrets, writeSecretsToFile } = require('./local-copy')
 const { REPORTED, isPlainObject, throwException, validateOptions, reasonOf, stripBom } = require('./validate')
 const { loadModule } = require('./load-module')
-const { withSecretLock } = require('./lock')
+const { withSecretLock, secretIdOf } = require('./lock')
+const { parseArn, rememberArn, resolvedArnOf, nameOfFullArn } = require('./secret-key')
+const { publishedReference } = require('./env')
 
 // The order 'multi' tries; 'multi' itself is not a client strategy.
 const MULTI_STRATEGIES = ['profile', 'default', 'unset', 'credentials']
@@ -29,22 +31,62 @@ const parseExact = (text) =>
 // An undefined value changes nothing: JSON.stringify would drop the key, and delete it from the secret.
 const definedValues = (values) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
 
-// JSON.stringify drops a function or a Symbol, writes null for NaN and Infinity, throws on a BigInt, and writes {}
-// for these objects. So the stored key would go, or change, without a word. The check runs before the update reads.
-// The tag, not instanceof, also finds an object of another realm, such as a vm context.
+// JSON.stringify drops a function or a Symbol, writes null for NaN, Infinity and an invalid Date, throws on a BigInt,
+// and writes {} for an object that keeps its data out of its own keys. So the stored key would go, or change, without
+// a word. The check runs before the update reads. The tag, not instanceof, also finds an object of another realm.
 const EMPTY_IN_JSON = new Set(['Map', 'Set', 'WeakMap', 'WeakSet', 'RegExp', 'Error', 'Promise'])
+// JSON writes the value inside these objects.
+const BOXED = new Set(['String', 'Number', 'Boolean'])
+const article = (word) => `${/^[AEIOUaeiou]/.test(word) ? 'an' : 'a'} ${word}`
+// Undefined for an object that only carries the tag of a Date or a Number.
+const unbox = (method, value) => {
+  try {
+    return method.call(value)
+  } catch {
+    return undefined
+  }
+}
+const tagOf = (value) => (typeof value === 'object' && value !== null ? Object.prototype.toString.call(value).slice(8, -1) : undefined)
+// An object of a class, or of a built-in type, whose own keys are empty. A plain object or a list can be empty.
+// The class name follows "an object of class", so no article depends on how the name sounds.
+const emptyInstance = (value, tag) => {
+  const proto = Object.getPrototypeOf(value)
+  if (proto === null || Object.getPrototypeOf(proto) === null || Array.isArray(value) || BOXED.has(tag)) return false
+  return typeof value.toJSON !== 'function' && Object.keys(value).length === 0
+}
 const lostInJson = (value) => {
   const type = typeof value
   if (type === 'number') return Number.isFinite(value) ? undefined : String(value)
   if (type === 'function' || type === 'symbol') return `a ${type}`
   if (type === 'bigint') return 'a BigInt'
-  const tag = type === 'object' && value !== null ? Object.prototype.toString.call(value).slice(8, -1) : undefined
-  return EMPTY_IN_JSON.has(tag) ? `${/^[AEIOU]/.test(tag) ? 'an' : 'a'} ${tag}` : undefined
+  const tag = tagOf(value)
+  if (tag === undefined) return undefined
+  if (EMPTY_IN_JSON.has(tag)) return article(tag)
+  const number = tag === 'Number' ? unbox(Number.prototype.valueOf, value) : undefined
+  if (typeof number === 'number' && !Number.isFinite(number)) return `${number} in a Number object`
+  if (!emptyInstance(value, tag)) return undefined
+  const name = typeof value.constructor === 'function' && value.constructor.name ? value.constructor.name : undefined
+  return name ? `an object of class ${name}` : 'an object of a class with no own keys'
+}
+// The path of a nested value, such as "target[0]" or "db.port". A top key keeps its text as it is.
+const pathOf = (parent, key, holder) => {
+  if (parent === undefined) return key
+  if (Array.isArray(holder)) return `${parent}[${key}]`
+  return /^[A-Za-z_$][\w$]*$/.test(key) ? `${parent}.${key}` : `${parent}[${JSON.stringify(key)}]`
 }
 function checkJsonValues(values) {
-  JSON.stringify(values, (key, value) => {
-    const what = lostInJson(value)
-    if (what) throw new Error(`The value of "${key}" is ${what}, which JSON cannot hold. Pass a text, a number, true, false, null, a list or an object.`)
+  const paths = new WeakMap()
+  // A function, not an arrow: `this` is the object that holds the key, as JSON.stringify gives it.
+  JSON.stringify(values, function (key, value) {
+    if (key === '' && this[''] === values) return value
+    const where = pathOf(paths.get(this), key, this)
+    // The holder keeps the value before its toJSON(): an invalid Date gives null, and a toJSON() can give nothing.
+    const original = this[key]
+    let what = lostInJson(value)
+    if (value === undefined && original !== undefined) what = 'an object whose toJSON() returns nothing'
+    else if (value === null && tagOf(original) === 'Date' && Number.isNaN(unbox(Date.prototype.getTime, original))) what = 'an invalid Date'
+    if (what) throw new Error(`The value of "${where}" is ${what}, which JSON cannot hold. Pass a text, a number, true, false, null, a list or an object.`)
+    if (typeof value === 'object' && value !== null) paths.set(value, where)
     return value
   })
 }
@@ -62,7 +104,7 @@ const versionOf = (response) => ({ versionId: response?.VersionId, createdDate: 
 // replaced tells it also when two dates are equal. A secret of another account has the same lock, not the same ARN.
 const isOlder = (version, last) => {
   if (!last?.versionId || !version?.versionId || version.versionId === last.versionId) return false
-  if (last.arn && version.arn && last.arn !== version.arn) return false
+  if (last.secret && version.arn && last.secret !== secretIdOf(version.arn)) return false
   if (version.versionId === last.previousId) return true
   if (version.createdDate === undefined) return false
   return last.createdDate === undefined || version.createdDate < last.createdDate
@@ -97,6 +139,19 @@ function throwSessionEnded(log, profile, details) {
 // Relative paths resolve from baseDir, the folder of the runner configuration.
 const resolveFrom = (options, target) => path.resolve(options.baseDir ?? process.cwd(), target)
 
+// The secret of an ARN is in the region of the ARN. A name is in the region of the options.
+const regionOf = (options) => parseArn(options.secretName)?.region ?? options.region
+
+const copyPath = (options, secretName) => resolveFrom(options, createFilePath(options.localDir, secretName))
+// Undefined for a name that would place the file outside localDir.
+const copyPathOrNone = (options, secretName) => {
+  try {
+    return copyPath(options, secretName)
+  } catch {
+    return undefined
+  }
+}
+
 async function loadSecrets(input) {
   const options = validateOptions(input)
   const log = createLogger(options)
@@ -115,7 +170,8 @@ async function loadSecrets(input) {
     log.info(separator)
   }
 
-  const { secrets, secretString } = await resolveSecret(options, log)
+  const { secrets, secretString, version } = await resolveSecret(options, log)
+  rememberArn(options, version.arn)
   logSecrets(log, secrets, secretName)
 
   if (localDir) {
@@ -135,6 +191,8 @@ async function updateSecret(input, values) {
   checkJsonValues(changes)
   const log = createLogger(options)
   const { secretName, kmsKeyId, localDir } = options
+  // A name that places the copy outside localDir stops the update before AWS changes.
+  if (localDir) copyPath(options, secretName)
   log.info('Updating secret value for secretName: ' + chalk.cyan(secretName) + (kmsKeyId ? ' with kmsKeyId: ' + chalk.cyan(kmsKeyId) : ''))
 
   try {
@@ -150,14 +208,13 @@ async function updateSecret(input, values) {
           ...(kmsKeyId && { KmsKeyId: kmsKeyId })
         })
       )
+      const arn = response?.ARN ?? read.version.arn
+      rememberArn(options, arn)
       const written = await waitForVersion(client, secretName, response?.VersionId)
-      versions.save(written && { arn: response?.ARN, ...written, previousId: merged.version?.versionId })
+      versions.save(written && { ...written, arn: written.arn ?? arn, previousId: merged.version?.versionId })
+      const name = parseArn(secretName) ? await nameArnOf(client, arn, (source) => holdsName(options, source)) : {}
       // The local copy wins over AWS on the next run, so a stale one would undo the update.
-      if (localDir) {
-        const jsonFilePath = resolveFrom(options, createFilePath(localDir, secretName))
-        writeSecretsToFile(jsonFilePath, updatedSecrets)
-        log.info(`√ Local copy updated in: "${jsonFilePath}"`)
-      }
+      if (localDir) refreshCopies(log, copiesOf(options, arn, name, log), updatedSecrets)
       log.log(chalk.green('\n√ ') + 'Secret updated successfully: ' + chalk.cyan(secretName))
       return response
     })
@@ -166,6 +223,75 @@ async function updateSecret(input, values) {
     if (!err?.[REPORTED]) log.error('⚠️  Error updating secret: ' + err.message)
     throw err
   }
+}
+
+// The ARN of the name in a full ARN, for the login of the update. A load by name from a local copy learns no ARN, and
+// the name can be a secret of another account. So when a copy or process.env holds the name, one read by name asks.
+async function nameArnOf(client, arn, needed) {
+  const name = nameOfFullArn(arn)
+  if (name === undefined) return {}
+  const source = { secretName: name, region: parseArn(arn).region }
+  if (resolvedArnOf(source) === undefined && needed(source)) {
+    try {
+      rememberArn(source, (await getSecretValue(client, name))?.ARN)
+    } catch (err) {
+      return { name, failure: reasonOf(err) }
+    }
+  }
+  return { name, arn: resolvedArnOf(source) }
+}
+
+// True when process.env holds this name without its ARN, or a copy of the name exists apart from the copy of the call.
+const holdsName = (options, { secretName, region }) => {
+  const published = publishedReference()
+  if (published?.name === secretName && published.region === region && published.arn === undefined) return true
+  const file = options.localDir && copyPathOrNone(options, secretName)
+  return Boolean(file) && file !== copyPathOrNone(options, options.secretName) && fs.existsSync(file)
+}
+
+// The copy of the call, and each other copy of the same secret: the copy of its full ARN, and the copy of its name
+// when AWS gave the same ARN for the name. A copy of a name of another account stays as it is.
+function copiesOf(options, arn, name, log) {
+  const files = [copyPath(options, options.secretName)]
+  const other = (file) => file !== undefined && !files.includes(file) && fs.existsSync(file)
+  const arnFile = arn && copyPathOrNone(options, arn)
+  if (other(arnFile)) files.push(arnFile)
+  const nameFile = name.name !== undefined ? copyPathOrNone(options, name.name) : undefined
+  if (other(nameFile)) {
+    if (name.arn === arn) files.push(nameFile)
+    else if (name.arn === undefined) {
+      const reason = name.failure ? `: ${name.failure}` : ''
+      log.warn(`⚠️  The local copy "${nameFile}" was not updated: AWS did not tell whether the name "${name.name}" is this secret${reason}. If it is, delete that copy.`)
+    }
+  }
+  return files
+}
+
+// A copy that cannot be written is deleted, so the next run reads AWS and not the old values.
+function refreshCopies(log, files, values) {
+  const stale = []
+  for (const file of files) {
+    try {
+      writeSecretsToFile(file, values)
+      log.info(`√ Local copy updated in: "${file}"`)
+    } catch (err) {
+      // A copy that does not exist holds no old values, as when localDir is a file.
+      if (!fs.existsSync(file)) {
+        log.warn(`⚠️  The local copy "${file}" could not be written: ${err.message}. So the next run reads AWS.`)
+        continue
+      }
+      try {
+        fs.rmSync(file, { force: true })
+        log.warn(`⚠️  The local copy "${file}" could not be written: ${err.message}. It was deleted, so the next run reads AWS.`)
+      } catch {
+        stale.push(`"${file}" (${err.message})`)
+      }
+    }
+  }
+  if (stale.length === 0) return
+  const message = `The secret is updated in AWS, but the local copy keeps the old values: ${stale.join(', ')}. Delete it, or the next run reads the old values.`
+  log.error(`⚠️  ${message}`)
+  throw Object.defineProperty(new Error(message), REPORTED, { value: true })
 }
 
 function logSecrets(log, secrets, source) {
@@ -240,13 +366,13 @@ async function tryMultiStrategy(options, log) {
       continue
     }
     // Outside the try: a secret that does not parse is not a login failure to retry.
-    return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString, version: versionOf(response) }
+    return readResult(client, response, options, log)
   }
   // A login that worked tells more than a session that ended, which the run may not need. Its command stays.
   if (loggedIn) {
     const problem = loggedIn.unreachable
-      ? `Secrets Manager could not be reached in region ${options.region}: ${loggedIn.reason}\nCheck the region and the network.`
-      : `Secrets Manager did not give the secret "${options.secretName}" in region ${options.region}: ${loggedIn.reason}\nCheck the secret name, the region and the permissions.`
+      ? `Secrets Manager could not be reached in region ${regionOf(options)}: ${loggedIn.reason}\nCheck the region and the network.`
+      : `Secrets Manager did not give the secret "${options.secretName}" in region ${regionOf(options)}: ${loggedIn.reason}\nCheck the secret name, the region and the permissions.`
     const login = ended ? `\n${sessionOf(ended.profile)} has also ended. If the secret is in the account of that profile, log in again with:\n  ${loginCommand(ended.profile)}` : ''
     throwException(log, `The login of the "${loggedIn.strategy}" strategy worked, but ${problem}${login}\nEvery attempt:\n${failures.join('\n')}`)
   }
@@ -265,7 +391,18 @@ async function getSecretsFromAws(options, strategy, log) {
     if (ssoSessionEnded(err)) throwSessionEnded(log, profileOf(options, strategy), reasonOf(err))
     throwException(log, err)
   }
-  return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString, version: versionOf(response) }
+  return readResult(client, response, options, log)
+}
+
+// A secret that is not a JSON object prints the error block, as a failed login does.
+function readResult(client, response, options, log) {
+  let secrets
+  try {
+    secrets = parseSecret(response, options.secretName)
+  } catch (err) {
+    throwException(log, err)
+  }
+  return { client, secrets, secretString: response.SecretString, version: versionOf(response) }
 }
 
 async function fetchSecret(client, secretName, log) {
@@ -277,7 +414,7 @@ async function fetchSecret(client, secretName, log) {
 
 // The messages never quote SecretString: a plaintext secret is the secret itself.
 function parseSecret(response, secretName) {
-  if (!response?.SecretString) {
+  if (typeof response?.SecretString !== 'string') {
     throw new Error(`Secret "${secretName}" has no SecretString: binary secrets are not supported`)
   }
   let secrets
@@ -288,7 +425,8 @@ function parseSecret(response, secretName) {
     parsed = false
   }
   if (!isPlainObject(secrets)) {
-    const kind = !parsed ? 'plaintext secrets are not supported' : `it holds a JSON ${Array.isArray(secrets) ? 'array' : secrets === null ? 'null' : typeof secrets}`
+    const json = `it holds a JSON ${Array.isArray(secrets) ? 'array' : secrets === null ? 'null' : typeof secrets}`
+    const kind = response.SecretString.trim() === '' ? 'it is empty' : parsed ? json : 'plaintext secrets are not supported'
     throw new Error(`Secret "${secretName}" is not a JSON object of key/value pairs: ${kind}`)
   }
   return secrets
@@ -317,14 +455,14 @@ function setClientWithSSO(options, counter, log) {
     throw new Error("The 'profile' strategy needs the 'profile' option")
   }
   return new SecretsManagerClient({
-    region: options.region,
+    region: regionOf(options),
     credentials: fromSSO({ profile: options.profile })
   })
 }
 
 function setClientWithoutCredentials(options, counter, log) {
   log.info('\n' + converter.toOrdinal(counter) + ' attempt: Trying to retrieve secrets using AWS credentials from environment variables')
-  return new SecretsManagerClient({ region: options.region })
+  return new SecretsManagerClient({ region: regionOf(options) })
 }
 
 async function setClientWithCredentials(options, counter, log) {
@@ -341,7 +479,7 @@ async function setClientWithCredentials(options, counter, log) {
   log.info('\n' + chalk.cyan('\nCredentials imported correctly: ') + chalk.white(JSON.stringify(mask(credentials), null, 1)))
   const { accessKeyId, secretAccessKey, sessionToken } = credentials
   return new SecretsManagerClient({
-    region: options.region,
+    region: regionOf(options),
     credentials: { accessKeyId, secretAccessKey, ...(sessionToken && { sessionToken }) }
   })
 }

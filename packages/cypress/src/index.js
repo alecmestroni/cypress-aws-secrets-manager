@@ -33,7 +33,8 @@ function checkConfig(config, log) {
 function localDirOf(value) {
   if (typeof value === 'number') return String(value)
   if (value == null || value === false || typeof value === 'string') return value
-  throw new Error(`AWS_SECRETS_LOCAL_DIR must be a folder name, not ${value === true ? 'true' : Array.isArray(value) ? 'a list' : `a ${typeof value}`}.`)
+  const kind = Array.isArray(value) ? 'a list' : `${/^[aeiou]/.test(typeof value) ? 'an' : 'a'} ${typeof value}`
+  throw new Error(`AWS_SECRETS_LOCAL_DIR must be a folder name, not ${value === true ? 'true' : kind}.`)
 }
 
 // Cypress keeps the settings in config.env. The core takes one options object.

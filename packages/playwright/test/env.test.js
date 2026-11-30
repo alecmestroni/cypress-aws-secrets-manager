@@ -394,9 +394,11 @@ it('the declared result of updateSecret() is the result of UpdateSecret', () => 
 describe('review of 1.0.2', () => {
   const ARN = 'arn:aws:secretsmanager:eu-west-1:111111111111:secret:my/secret-AbCdEf'
 
-  it('an update by the full ARN refreshes the secret that loaded by name, and the reverse', async () => {
-    core.loadSecrets.mockResolvedValue({ PWTEST_TOKEN: 'old' })
-    core.updateSecret.mockResolvedValue({ VersionId: 'v2' })
+  // 1.0.4: the name and the ARN are one secret when AWS gave that ARN for the name. The core mock does what the core does.
+  it('an update by the full ARN refreshes the secret that loaded by name from AWS, and the reverse', async () => {
+    const { rememberArn } = require('../../core/src/secret-key')
+    core.loadSecrets.mockImplementation(async (options) => (rememberArn(options, ARN), { PWTEST_TOKEN: 'old' }))
+    core.updateSecret.mockImplementation(async (options) => (rememberArn(options, ARN), { VersionId: 'v2' }))
     await loadSecrets({ ...base, baseDir: dir, logger })
 
     await updateSecret({ PWTEST_TOKEN: 'by-arn' }, { ...base, secretName: ARN, baseDir: dir, logger })

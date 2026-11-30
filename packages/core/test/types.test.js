@@ -37,3 +37,28 @@ it('the declarations of the four packages compile without the Node types and wit
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+// Review of 1.0.3: false turns an option off, and a logger can have log in place of info, as at run time. A project
+// with exactOptionalPropertyTypes compiles the declarations too.
+it.each([false, true])('the declarations take false and a log-only logger (exactOptionalPropertyTypes: %s)', (exactOptionalPropertyTypes) => {
+  const packages = path.join(__dirname, '..', '..')
+  const fixtures = ['core/test/types/review-1.0.3.ts', 'mocha/test/types/review-1.0.3.ts', 'playwright/test/types/review-1.0.3.ts', 'cypress/test/types/review-3.0.3.ts']
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'casm-types-'))
+  const tsconfig = path.join(dir, 'tsconfig.json')
+  const compilerOptions = { strict: true, exactOptionalPropertyTypes, noEmit: true, types: [], skipLibCheck: false, target: 'es2022', module: 'commonjs' }
+  fs.writeFileSync(tsconfig, JSON.stringify({ compilerOptions, files: fixtures.map((fixture) => path.join(packages, fixture)) }))
+  try {
+    const result = spawnSync(process.execPath, [tsc, '-p', tsconfig], { encoding: 'utf8' })
+    expect(result.stdout + result.stderr).toBe('')
+    expect(result.status).toBe(0)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('the result of updateSecret fits the AWS SDK type both ways, with exactOptionalPropertyTypes', () => {
+  const fixture = path.join(__dirname, 'types', 'sdk-output.ts')
+  const result = spawnSync(process.execPath, [tsc, '--noEmit', '--strict', '--exactOptionalPropertyTypes', '--skipLibCheck', fixture], { encoding: 'utf8' })
+  expect(result.stdout + result.stderr).toBe('')
+  expect(result.status).toBe(0)
+})

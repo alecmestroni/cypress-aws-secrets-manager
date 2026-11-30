@@ -15,6 +15,14 @@ const kindOf = (value) => {
   return `${/^[aeiou]/.test(type) ? 'an' : 'a'} ${type}`
 }
 
+// A text, a number or a boolean shows as it is. A list or an object shows its kind: its text would hide what it is.
+const shownStrategy = (value) => (value !== null && ['object', 'function'].includes(typeof value) ? kindOf(value) : `"${String(value)}"`)
+
+// AWS region names hold lowercase letters, digits and hyphens. A wrong case or an underscore fails in AWS with a
+// login or signature error, which hides the cause. The text of a region is no secret, so the message quotes it.
+const REGION = /^[a-z0-9]+(-[a-z0-9]+)*$/
+const regionError = (region) => (REGION.test(region) ? undefined : `"region" must be an AWS region name, such as eu-west-1, not ${JSON.stringify(region)}`)
+
 // The options that hold a text, when they are set. false turns one off, as in 1.0.1: Cypress gives false for
 // --env AWS_SECRETS_LOCAL_DIR=false, and JavaScript for `ci && '.secrets'`. A strategy gets its own message.
 const TEXT_OPTIONS = Object.freeze(['secretName', 'region', 'profile', 'kmsKeyId', 'pathToCredentials', 'localDir', 'baseDir'])
@@ -92,11 +100,28 @@ function validateOptions(input) {
   if (typeError) throw new Error(`${typeError}.`)
   const options = withoutOff(input)
   checkOnMandatoryKeys(options, REQUIRED_OPTIONS, createLogger(options))
+  const badRegion = regionError(options.region)
+  if (badRegion) throw new Error(`${badRegion}.`)
   const strategy = options.strategy ?? 'multi'
   if (!STRATEGIES.includes(strategy)) {
-    throw new Error(`Invalid strategy "${strategy}". Use one of: ${STRATEGIES.join(', ')}.`)
+    const shown = shownStrategy(strategy)
+    throw new Error(`Invalid strategy${shown.startsWith('"') ? ` ${shown}` : `: ${shown}`}. Use one of: ${STRATEGIES.join(', ')}.`)
   }
   return options
 }
 
-module.exports = { STRATEGIES, REPORTED, isPlainObject, stripBom, checkOnMandatoryKeys, validateOptions, throwException, reasonOf, wrongType, withoutOff }
+module.exports = {
+  STRATEGIES,
+  REPORTED,
+  TEXT_OPTIONS,
+  isPlainObject,
+  stripBom,
+  checkOnMandatoryKeys,
+  validateOptions,
+  throwException,
+  reasonOf,
+  wrongType,
+  withoutOff,
+  regionError,
+  shownStrategy
+}

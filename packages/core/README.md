@@ -133,7 +133,7 @@ and `loadSync` in it reuses them: it makes no second AWS call.
 | Option | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `secretName` | Yes | | The secret name, or its full ARN. |
-| `region` | Yes | | The AWS region of the secret. |
+| `region` | Yes | | The AWS region of the secret, such as `eu-west-1`. A text that is no region name, such as `EU-WEST-1` or `eu_west_1`, stops before any AWS call. With an ARN, the core calls the region of the ARN. |
 | `strategy` | No | `multi` | How to get AWS credentials. See [Login strategies](#login-strategies). |
 | `profile` | No | | The AWS SSO profile of the `profile` strategy. |
 | `pathToCredentials` | No | | The file of the `credentials` strategy. See [Credentials file](#credentials-file). |
@@ -166,6 +166,11 @@ Mocha and Playwright wrappers read them from the same configuration file.
 | `AWS_SSO_STRATEGY` | `strategy` |
 | `AWS_SECRETS_LOCAL_DIR` | `localDir` |
 | `ENV_LOG_MODE=silent` | `silent: true` |
+
+In `AWS_SECRETS_NAME`, `AWS_SECRETS_REGION`, `AWS_SECRETS_PROFILE` and `AWS_SECRETS_LOCAL_DIR`, the text
+`false` turns the option off, as `false` in your code does, and the text `true` stops with an error. So
+`AWS_SECRETS_LOCAL_DIR=false` turns off the local copy that the configuration file sets. A relative
+`AWS_SECRETS_LOCAL_DIR` starts from the current folder, so every `baseDir` finds the same copy.
 
 About the configuration file:
 
@@ -338,14 +343,18 @@ await core.updateSecret(options, { apiKey: 'new-value' })
 ```
 
 `updateSecret` reads the stored secret, merges the new values into it, writes it back, and returns
-the response of AWS. With `localDir`, it also rewrites the local copy, because the local copy wins on
-the next run. With `kmsKeyId`, it sends that KMS key with the new value.
+the response of AWS. With `localDir`, it also rewrites the local copies of the secret, because the
+local copy wins on the next run: see [Local copy](#local-copy). With `kmsKeyId`, it sends that KMS key
+with the new value.
 
 - A key whose value is `undefined` stays as it is. A `null` value is stored as `null`.
 - Each value must be one that JSON holds: a text, a number, `true`, `false`, `null`, a list or an
-  object. A function, a Symbol, a BigInt, `NaN`, `Infinity`, or an object that JSON writes as `{}`,
-  such as a `Map`, a `Set`, a `RegExp`, an `Error` or a `Promise`, stops the update before any AWS
-  call, with an error that names the key. A `Date` is stored as its JSON text.
+  object. These stop the update before any AWS call, also inside a list or an object: a function, a
+  Symbol, a BigInt, `NaN`, `Infinity`, an invalid `Date`, a `toJSON()` that returns nothing, and an
+  object that JSON writes as `{}`, such as a `Map`, a `Set`, a `RegExp`, an `Error`, a `Promise`, a
+  `URLSearchParams` or an object of a class with no own keys. The error names the path of the value,
+  such as `The value of "db.hosts[0]" is a Map, which JSON cannot hold.` A valid `Date` is stored as
+  its JSON text, and an object of a class with fields as its fields.
 - The merge replaces each top-level key as a whole, also when it holds an object:
   `{ db: { host: 'new-host' } }` removes the other keys of the stored `db`. To change one key inside an
   object, pass the whole object, such as `{ db: { ...secrets.db, host: 'new-host' } }`.
@@ -371,8 +380,12 @@ and the next runs read the file and make no AWS call. It helps when your AWS log
 the whole test session, such as an assume-role chain limited to one hour, and to work offline.
 
 - The file is `<localDir>/<secret name>.json`: `my-team/e2e` gives `.secrets/my-team/e2e.json`. A full
-  ARN gives the file of its secret name, without the random suffix, so a load by ARN and a load by
-  name share one copy. A secret name cannot place the file outside `localDir`.
+  ARN gives the file of the name in it, with the random suffix: `.secrets/my-team/e2e-AbCdEf.json`. So
+  the secrets of one name in two AWS accounts or two regions, loaded by full ARN, keep two copies. A
+  secret name cannot place the file outside `localDir`.
+- A name gives one file for every region and every account, and so does an ARN without the random
+  suffix, which gives the file of its name. To load one name in two regions or two accounts, give each
+  its own `localDir`, or load them by full ARN.
 - The path is normalized, so the names `a//b`, `a/./b`, `a/x/../b` and `/a/b` share the file of `a/b`.
   On a disk that ignores case, as macOS and Windows do by default, `A/B` shares it too. Secrets
   Manager keeps these names apart: do not load two of them with one `localDir`.
@@ -380,7 +393,16 @@ the whole test session, such as an assume-role chain limited to one hour, and to
   folder that the core creates. A folder that exists keeps its mode. A copy that an older version
   wrote readable by other users becomes owner-only at its next read, and before `updateSecret` writes
   into it.
-- The local copy wins over AWS. Delete the file to read AWS again. `updateSecret` rewrites it.
+- The local copy wins over AWS. Delete the file to read AWS again.
+- `updateSecret` rewrites the copy of the name or ARN that you pass, and the other copy of the same
+  secret when it exists: the copy of the full ARN after an update by name, and the copy of the name
+  after an update by full ARN. A name can be a secret of another account, so the copy of the name
+  changes only when AWS gave this ARN for the name: at a load by name in the same process, or at the
+  one read by name that the update makes when a copy or `process.env` holds the name. When AWS does
+  not tell, that copy stays as it is, and a warning names it.
+- When `updateSecret` cannot write a copy, AWS keeps the update and the copy is deleted, with a
+  warning, so the next run reads AWS. A copy that can be neither written nor deleted stops the update
+  with an error that names it: delete it, or the next run reads the old values.
 - Add the folder to `.gitignore`, or use an absolute path outside the repository.
 
 ## Put the secret in process.env
@@ -389,10 +411,10 @@ the whole test session, such as an assume-role chain limited to one hour, and to
 
 ```js
 core.publishToEnv(secrets, {
-  source: options, // writes the region and the name to AWS_SECRETS_SOURCE
+  source: options, // writes the region, the name and the ARN to AWS_SECRETS_SOURCE
   override: false, // true replaces a variable that holds another value
   allowUnsafeKeys: [], // the keys that make programs run code, to put in process.env all the same
-  onSkip: (key, reason) => {} // called for each key that stays out
+  onSkip: (key, reason) => {} // called for each skipped key, with the reason
 })
 ```
 
@@ -400,9 +422,10 @@ core.publishToEnv(secrets, {
   object or an array its JSON. A number goes through JavaScript first: `1.0` gives `1`, and an integer
   larger than 2^53 loses its last digits. Store such a value as text in the secret.
 - A `null` value stays out. It also removes a variable that still holds the value published last, as
-  after an update that sets the key to `null`. A variable that you set yourself stays.
-- The whole secret goes into `AWS_SECRETS_JSON`, as JSON, and with `source`, its region and name go
-  into `AWS_SECRETS_SOURCE`. Child processes inherit both, so `readSecrets()` and `loadSync` work in
+  after an update that sets the key to `null`. A variable that you set yourself stays. A `null` value
+  is no skip: the list of skipped keys and `onSkip` leave it out.
+- The whole secret goes into `AWS_SECRETS_JSON`, as JSON, and with `source`, its region, its name and,
+  when AWS gave it, its full ARN go into `AWS_SECRETS_SOURCE`. Child processes inherit both, so `readSecrets()` and `loadSync` work in
   them without AWS.
 - A variable that already holds another value stays as it is, unless `override` is true. A variable
   that still holds the value published last, by this process or a parent process, is refreshed.
@@ -414,7 +437,8 @@ core.publishToEnv(secrets, {
 - It returns the names of the keys it skipped. Each one stays in `AWS_SECRETS_JSON`. `onSkip` gets
   the reason of each: `'invalid'` for a name or a value that cannot go in `process.env`, or a reserved
   name, `'unsafe'` for a key that makes programs run code, and `'set'` for a variable that holds
-  another value. Only `'set'` yields to `override`.
+  another value. Only `'set'` yields to `override`. An `onSkip` that is not a function or `null` stops
+  before the first variable changes.
 - AWS limits a secret to 64 KB, and one variable holds 128 KB on Linux, so child processes start with
   any secret.
 - `AWS_SECRETS_JSON` holds one secret: a second `publishToEnv()` replaces it.
@@ -442,12 +466,12 @@ secret can set a variable in every process that loads it: give that access only 
 | --- | --- |
 | `resolveOptions(options?, { env }?)` | Merges the configuration file, `options` and the environment variables. Then it checks `secretName`, `region`, `strategy` and the type of each option, makes `baseDir` absolute, and drops the options that `false` turns off. |
 | `loadSecrets(options)` | Returns the secret as an object: from the local copy when it exists, else from AWS, and then writes the local copy. |
-| `loadSync(options?)` | Resolves the options and loads the secret in a child Node process, and waits for it. Returns `{ reused: true }` when this process or a parent process already published the secret of the same name and region, else `{ reused: false, secrets, options }`. The child writes its logs to the same stderr, and sends the secret back on a private pipe. The options cannot hold a `logger`, because a function cannot reach the child. |
+| `loadSync(options?)` | Resolves the options and loads the secret in a child Node process, and waits for it. Returns `{ reused: true }` when this process or a parent process already published the same secret (see `hasSecretsFor`), else `{ reused: false, secrets, options }`. The child writes its logs to the same stderr, and sends the secret back on a private pipe. The options cannot hold a `logger`, because a function cannot reach the child. |
 | `updateSecret(options, values)` | Merges `values` into the stored secret and into the local copy. Returns the response of AWS. |
 | `publishToEnv(secrets, { source, override, allowUnsafeKeys, onSkip, env }?)` | Puts the secret in `process.env`, or in `env`. Returns the names of the skipped keys, and gives the reason of each to `onSkip`. |
 | `readSecrets({ env }?)` | Returns the secret that this process published, else parses the `AWS_SECRETS_JSON` that a parent process left, else `undefined`. |
 | `hasSecrets({ env }?)` | Says whether `readSecrets()` finds a secret. |
-| `hasSecretsFor(options, { env }?)` | Says whether this process or a parent process published the secret of the same name and region. |
+| `hasSecretsFor(options, { env }?)` | Says whether this process or a parent process published the same secret. Two full ARNs are the same secret when they are equal, and two names when their regions are equal too. A name and a full ARN are the same secret only when AWS gave that ARN for the name. |
 | `isUnsafeEnvName(name)` | Says whether a key makes programs run code. See [above](#put-the-secret-in-processenv). |
 | `createLogger({ logger, silent }?)` | Returns the logger of the core: stderr by default. |
 | `checkOnMandatoryKeys(object, keys, log?)` | Logs the missing keys, and throws, when a key of `keys` is missing in `object`, or holds a falsy value such as `''`, `0` or `false`. |
@@ -457,7 +481,8 @@ secret can set a variable in every process that loads it: give that access only 
 
 The types are in [`index.d.ts`](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/index.d.ts).
 They need neither the Node types nor the AWS SDK types: the package declares
-`UpdateSecretCommandOutput`, the result of `updateSecret`, and it fits the AWS SDK type of the same name.
+`UpdateSecretCommandOutput`, the result of `updateSecret`, and it fits the AWS SDK type of the same name
+both ways, also with `exactOptionalPropertyTypes`.
 
 ## Write a wrapper for another runner
 
@@ -518,6 +543,8 @@ ERROR: The AWS SSO session of profile "my-sso-profile" has ended. Log in again w
 - `AWS_SECRETS_JSON` and every published key are visible to every child process. Do not print
   `process.env`, and do not upload it with a report or a trace.
 - The local copy holds the secret in clear text: keep it out of Git.
+- `updateSecret` keeps a lock folder and a record of its last write in the temp folder. Their names and
+  the record hold a hash of the secret: no name, no account ID and no value.
 - Keep credentials files outside the repository. Prefer AWS SSO profiles.
 - Who can write the secret can set a variable in every process that loads it: give that access only to
   people you trust.
