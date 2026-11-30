@@ -23,7 +23,9 @@ published version first, and each fix has a test.
   `--profile`. With 1.0.0, static keys that the shell exports won over the profile, so another identity
   assumed the role, or AWS refused it.
 - The local copy is written to a new file, then renamed. A process that reads it during a write gets
-  the old file or the new one, never half a file.
+  the old file or the new one, never half a file. Windows refuses the rename while another process
+  holds the file, so there the rename tries again for up to 2 seconds. A read that gets half a file,
+  as from an older version that writes in place, tries again for up to half a second.
 - `aws-secrets.config.json`, a JSON credentials file and a local copy can start with a UTF-8 byte order
   mark, as some Windows editors write.
 - `publishToEnv`:

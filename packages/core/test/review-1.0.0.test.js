@@ -7,13 +7,14 @@ const { mockClient } = require('aws-sdk-client-mock')
 const { SecretsManagerClient, GetSecretValueCommand, UpdateSecretCommand } = require('@aws-sdk/client-secrets-manager')
 const core = require('..')
 const { withSecretLock, lockPathFor, settings } = require('../src/lock')
-const { writeSecretsToFile, getLocalSecrets } = require('../src/local-copy')
+const { writeSecretsToFile, getLocalSecrets, settings: copySettings } = require('../src/local-copy')
 const { config, captureConsole, makeTmp, writeJson, failure } = require('./helpers')
 
 const sm = mockClient(SecretsManagerClient)
 const itPosix = process.platform === 'win32' ? it.skip : it
 const LOCK_MODULE = path.join(__dirname, '..', 'src', 'lock.js')
 const defaults = { ...settings }
+const copyDefaults = { ...copySettings }
 let output
 let tmp
 
@@ -24,6 +25,19 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const lockOptions = () => ({ secretName: `lock-test/${process.pid}-${Math.random().toString(36).slice(2)}`, region: 'eu-west-2' })
 // A process ID that no process has: the process ended.
 const deadPid = () => spawnSync(process.execPath, ['-e', '']).pid
+const busy = (code) => () => {
+  throw Object.assign(new Error(`${code}: resource busy or locked`), { code })
+}
+// Runs fn as on another platform: only the code that reads process.platform changes.
+const asPlatform = (platform, fn) => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true, enumerable: true })
+  try {
+    return fn()
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor)
+  }
+}
 
 beforeEach(() => {
   sm.reset()
@@ -35,6 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   jest.restoreAllMocks()
   Object.assign(settings, defaults)
+  Object.assign(copySettings, copyDefaults)
   fs.rmSync(tmp, { recursive: true, force: true })
 })
 
@@ -255,6 +270,82 @@ describe('the local copy', () => {
     expect(getLocalSecrets(file)).toEqual({ a: 'new' })
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     expect(fs.readdirSync(path.dirname(file))).toEqual(['app.json'])
+  })
+
+  it('tries the rename again on Windows while another process holds the file', () => {
+    const file = path.join(tmp, 'aws-secrets', 'team', 'app.json')
+    writeJson(file, { a: 'old' })
+    const { renameSync } = fs
+    const rename = jest.spyOn(fs, 'renameSync').mockImplementationOnce(busy('EBUSY')).mockImplementationOnce(busy('EPERM')).mockImplementation(renameSync)
+    const write = jest.spyOn(fs, 'writeFileSync')
+
+    asPlatform('win32', () => writeSecretsToFile(file, { a: 'new' }))
+
+    expect(rename).toHaveBeenCalledTimes(3)
+    expect(write.mock.calls.map(([target]) => target)).not.toContain(file)
+    expect(getLocalSecrets(file)).toEqual({ a: 'new' })
+    expect(fs.readdirSync(path.dirname(file))).toEqual(['app.json'])
+  })
+
+  it('writes in place on Windows when the rename stays refused', () => {
+    const file = path.join(tmp, 'aws-secrets', 'team', 'app.json')
+    writeJson(file, { a: 'old' })
+    copySettings.renameRetryMs = 50
+    const rename = jest.spyOn(fs, 'renameSync').mockImplementation(busy('EPERM'))
+
+    asPlatform('win32', () => writeSecretsToFile(file, { a: 'new' }))
+
+    expect(rename.mock.calls.length).toBeGreaterThan(1)
+    expect(getLocalSecrets(file)).toEqual({ a: 'new' })
+    expect(fs.readdirSync(path.dirname(file))).toEqual(['app.json'])
+  })
+
+  it('does not try the rename again off Windows', () => {
+    const file = path.join(tmp, 'aws-secrets', 'team', 'app.json')
+    writeJson(file, { a: 'old' })
+    const rename = jest.spyOn(fs, 'renameSync').mockImplementation(busy('EPERM'))
+
+    asPlatform('linux', () => writeSecretsToFile(file, { a: 'new' }))
+
+    expect(rename).toHaveBeenCalledTimes(1)
+    expect(getLocalSecrets(file)).toEqual({ a: 'new' })
+  })
+
+  it('reads again when it gets half a file, as during a write in place', () => {
+    const file = path.join(tmp, 'aws-secrets', 'team', 'app.json')
+    writeJson(file, { a: 'b' })
+    const read = jest.spyOn(fs, 'readFileSync').mockImplementationOnce(() => '').mockImplementationOnce(() => '{"a":')
+
+    expect(getLocalSecrets(file)).toEqual({ a: 'b' })
+    expect(read).toHaveBeenCalledTimes(3)
+  })
+
+  it('fails on a copy that stays invalid, after a short retry', () => {
+    const file = path.join(tmp, 'aws-secrets', 'team', 'app.json')
+    writeJson(file, '{"password": hunter2}')
+    copySettings.readRetryMs = 50
+    const start = Date.now()
+
+    expect(() => getLocalSecrets(file)).toThrow(/is not valid JSON$/)
+    expect(Date.now() - start).toBeGreaterThanOrEqual(50)
+  })
+
+  it('reads again on Windows when the file is busy', () => {
+    const file = path.join(tmp, 'aws-secrets', 'team', 'app.json')
+    writeJson(file, { a: 'b' })
+    const read = jest.spyOn(fs, 'readFileSync').mockImplementationOnce(busy('EBUSY'))
+
+    expect(asPlatform('win32', () => getLocalSecrets(file))).toEqual({ a: 'b' })
+    expect(read).toHaveBeenCalledTimes(2)
+  })
+
+  it('fails at once when the read is refused off Windows', () => {
+    const file = path.join(tmp, 'aws-secrets', 'team', 'app.json')
+    writeJson(file, { a: 'b' })
+    const read = jest.spyOn(fs, 'readFileSync').mockImplementation(busy('EACCES'))
+
+    expect(() => asPlatform('linux', () => getLocalSecrets(file))).toThrow(/^Cannot read the local copy/)
+    expect(read).toHaveBeenCalledTimes(1)
   })
 
   it('never shows half a file to a process that reads it during a write', async () => {
