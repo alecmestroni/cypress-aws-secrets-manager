@@ -95,9 +95,13 @@ module.exports = {
 }
 ```
 
-In a package with `"type": "module"`, a `.js` file is an ES module, which has no `require`. There, name
-the file `.mocharc.cjs`, or pass the register on the command line:
-`mocha --require mocha-aws-secrets-manager/register`.
+In a package with `"type": "module"`, a `.js` file is an ES module, which has no `require` and no
+`module.exports`. There:
+
+- name the configuration file `aws-secrets.config.cjs`, or write `export default { ... }` in
+  `aws-secrets.config.js`;
+- name the Mocha file `.mocharc.cjs`, or pass the register on the command line:
+  `mocha --require mocha-aws-secrets-manager/register`.
 
 **3. Log in to AWS:**
 
@@ -189,6 +193,8 @@ About the configuration file:
   folder with `.git`. Outside a repository, the search stops at the nearest folder with `package.json`.
   The nearest folder wins. In one folder, the first file in the order above wins.
 - A `.js`, `.cjs` or `.mjs` file exports the options, or a function, sync or async, that returns them.
+  In a package with `"type": "module"`, a `.js` file must use `export default`, or name the file
+  `aws-secrets.config.cjs` and keep `module.exports`.
 - A relative `localDir` or `pathToCredentials` starts from the folder of the file.
 - All the options can go in the file:
 
@@ -243,8 +249,8 @@ The `credentials` strategy reads a JSON or JavaScript file:
 ```
 
 - `sessionToken` is needed for temporary credentials only. A long-term IAM user key has none.
-- A `.js` or `.cjs` file exports the object with `module.exports`, an `.mjs` file with
-  `export default`.
+- A `.cjs` file exports the object with `module.exports`, an `.mjs` file with `export default`. A
+  `.js` file uses `module.exports`, or `export default` in a package with `"type": "module"`.
 - The package reads the file again at each run, so it sees changed credentials.
 - Keep the file outside your repository, or add it to `.gitignore`.
 
@@ -399,6 +405,8 @@ it('rotates the token', async function () {
 - It merges the values into the stored secret and returns the response of AWS. It adds a new key, or
   changes the value of a key that exists. A key replaces the stored key as a whole: to change one key
   inside a stored object, pass the whole object, such as `{ db: { ...getSecrets().db, host: 'new-host' } }`.
+  In TypeScript, `getSecrets()` types each value as `unknown`, so cast the stored object:
+  `{ db: { ...(getSecrets().db as object), host: 'new-host' } }`.
 - The options are optional: the package reads the configuration file and the environment variables, as
   the register does. The `secretName` and `region` that you pass win over `AWS_SECRETS_NAME` and
   `AWS_SECRETS_REGION`, so the update goes to the secret that the call names.
@@ -480,8 +488,9 @@ module.exports = {
 
 - `loadSecretsSync(options)` loads the secret in a child process and waits for it. It reuses the secret
   that this process or a parent process loaded for the same name and region, or the same full ARN, so a
-  second call makes no AWS call. It cannot take a `logger`, because a function cannot reach the child
-  process: set the logger in the configuration file.
+  second call makes no AWS call. A reuse still applies the `override` and `allowUnsafeKeys` of its own
+  call: it places the keys again, with no second warning. It cannot take a `logger`, because a function
+  cannot reach the child process: set the logger in the configuration file.
 - `loadSecrets(options)` is the async form, for your own global setup or root hook. It always loads the
   secret, and a file that reads `process.env` when it loads does not see it.
 

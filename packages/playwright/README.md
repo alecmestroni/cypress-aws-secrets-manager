@@ -1,8 +1,9 @@
 # Handle AWS Secrets easily with Playwright
 
 Load your test secrets from AWS Secrets Manager into `process.env`, before Playwright evaluates the rest
-of its config. Log in to AWS once a day, then run Playwright as usual: each run reads the latest version
-of the secret. No file on disk holds the secrets, and nobody needs to see them.
+of its config. Log in to AWS once a day, then run Playwright as usual: each run, or each UI mode
+session, reads the latest version of the secret. No file on disk holds the secrets, and nobody needs to
+see them.
 
 <h3 align="center">
   <a href="https://www.npmjs.com/package/playwright-aws-secrets-manager">
@@ -255,8 +256,8 @@ The `credentials` strategy reads a JSON or JavaScript file:
 ```
 
 - `sessionToken` is needed for temporary credentials only. A long-term IAM user key has none.
-- A `.js` or `.cjs` file exports the object with `module.exports`, an `.mjs` file with
-  `export default`.
+- A `.cjs` file exports the object with `module.exports`, an `.mjs` file with `export default`. A
+  `.js` file uses `module.exports`, or `export default` in a package with `"type": "module"`.
 - The package reads the file again at each run, so it sees changed credentials.
 - Keep the file outside your repository, or add it to `.gitignore`.
 
@@ -329,6 +330,11 @@ gives all the details: the assume-role settings, the tools that the scripts inst
 The register loads the secret synchronously, so the rest of the config can read it: `baseURL`, headers,
 and your own `globalSetup`. Playwright evaluates the config in the runner, and again in each worker. The
 runner loads the secret. Each worker inherits it and reuses it: no worker calls AWS.
+
+UI mode (`--ui`), watch mode and the VS Code extension keep one Playwright process for the whole
+session. That process loads the secret once, when the session starts, and every run of the session
+reuses it. To read a new version of the secret, after a rotation or an `updateSecret()`, restart the
+session.
 
 Put the import first:
 
@@ -415,6 +421,8 @@ test('rotates the token', async () => {
 - It merges the values into the stored secret and returns the response of AWS. It adds a new key, or
   changes the value of a key that exists. A key replaces the stored key as a whole: to change one key
   inside a stored object, pass the whole object, such as `{ db: { ...getSecrets().db, host: 'new-host' } }`.
+  In TypeScript, `getSecrets()` types each value as `unknown`, so cast the stored object:
+  `{ db: { ...(getSecrets().db as object), host: 'new-host' } }`.
 - The options are optional: the package reads the configuration file and the environment variables, as
   the register does. The `secretName` and `region` that you pass win over `AWS_SECRETS_NAME` and
   `AWS_SECRETS_REGION`, so the update goes to the secret that the call names.
@@ -436,7 +444,9 @@ test('rotates the token', async () => {
 - It then refreshes `AWS_SECRETS_JSON`, the memory and the keys of `process.env` in this worker. A
   variable that you set yourself stays as it is, unless `override: true`. A key that this package set
   earlier is refreshed, also in a worker, where the runner set it.
-- The other workers keep the values that they started with. The next run reads the new values.
+- The other workers keep the values that they started with. The next run reads the new values. In UI
+  mode, watch mode and the VS Code extension, the next session does: see
+  [Where to put the register](#where-to-put-the-register).
 - When the options name another secret than the loaded one, it updates that secret and its local copy
   only: `process.env` and `getSecrets()` keep the loaded secret. A name and a full ARN name the same
   secret when AWS gave that ARN for the name, so an update by the full ARN of the loaded secret
@@ -494,8 +504,10 @@ The main entry does not load `@playwright/test`, so a config file can load it wi
 
 - `loadSecretsSync(options?)` is what the register calls. It loads the secret in a child process, waits
   for it, fills `process.env` and returns the secret. It reuses the secret that this process or a parent
-  process loaded for the same name and region, or the same full ARN. It cannot take a `logger`,
-  because a function cannot reach the child process: set the logger in the configuration file.
+  process loaded for the same name and region, or the same full ARN. A reuse still applies the
+  `override` and `allowUnsafeKeys` of its own call: it places the keys again, with no second warning. It
+  cannot take a `logger`, because a function cannot reach the child process: set the logger in the
+  configuration file.
 - `loadSecrets(options?)` is the async form, for your own global setup. It always loads the secret.
 - `getSecrets()` and `updateSecret(values, options?)` are described above.
 

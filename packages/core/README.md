@@ -175,7 +175,8 @@ In `AWS_SECRETS_NAME`, `AWS_SECRETS_REGION`, `AWS_SECRETS_PROFILE` and `AWS_SECR
 About the configuration file:
 
 - A `.js`, `.cjs` or `.mjs` file exports the options, or a function, sync or async, that returns them.
-  A `.js` file in a package with `"type": "module"` can use `export default`.
+  In a package with `"type": "module"`, a `.js` file must use `export default`, or name the file
+  `aws-secrets.config.cjs` and keep `module.exports`.
 - A relative `localDir` or `pathToCredentials` starts from the folder of the file.
 - A missing `secretName` or `region`, or an unknown strategy, stops with an error that names the key
   and where to set it, with the folders that the search read. A blank string counts as missing.
@@ -228,8 +229,8 @@ The `credentials` strategy reads a JSON or JavaScript file:
 ```
 
 - `sessionToken` is needed for temporary credentials only. A long-term IAM user key has none.
-- A `.js` or `.cjs` file exports the object with `module.exports`, an `.mjs` file with
-  `export default`. A path without extension finds what `require()` finds: a `.js` or `.json` file,
+- A `.cjs` file exports the object with `module.exports`, an `.mjs` file with `export default`. A
+  `.js` file uses `module.exports`, or `export default` in a package with `"type": "module"`. A path without extension finds what `require()` finds: a `.js` or `.json` file,
   or the `index` of a folder.
 - The core reads the file again at each call, so it sees changed credentials.
 - A JavaScript file that does not run gives an error with the kind of the error and its line, never
@@ -424,9 +425,9 @@ core.publishToEnv(secrets, {
 - A `null` value stays out. It also removes a variable that still holds the value published last, as
   after an update that sets the key to `null`. A variable that you set yourself stays. A `null` value
   is no skip: the list of skipped keys and `onSkip` leave it out.
-- The whole secret goes into `AWS_SECRETS_JSON`, as JSON, and with `source`, its region, its name and,
-  when AWS gave it, its full ARN go into `AWS_SECRETS_SOURCE`. Child processes inherit both, so `readSecrets()` and `loadSync` work in
-  them without AWS.
+- The whole secret goes into `AWS_SECRETS_JSON`, as JSON. With `source`, its region, its name or its ARN as
+  written, and the full ARN when AWS gave it, go into `AWS_SECRETS_SOURCE`. Child processes inherit both, so
+  `readSecrets()` and `loadSync` work in them without AWS, with a name, a full ARN or a partial ARN.
 - A variable that already holds another value stays as it is, unless `override` is true. A variable
   that still holds the value published last, by this process or a parent process, is refreshed.
 - A key that is not a valid variable name stays out: an empty name, or one with `=` or a NUL character.
@@ -466,7 +467,7 @@ secret can set a variable in every process that loads it: give that access only 
 | --- | --- |
 | `resolveOptions(options?, { env }?)` | Merges the configuration file, `options` and the environment variables. Then it checks `secretName`, `region`, `strategy` and the type of each option, makes `baseDir` absolute, and drops the options that `false` turns off. |
 | `loadSecrets(options)` | Returns the secret as an object: from the local copy when it exists, else from AWS, and then writes the local copy. |
-| `loadSync(options?)` | Resolves the options and loads the secret in a child Node process, and waits for it. Returns `{ reused: true }` when this process or a parent process already published the same secret (see `hasSecretsFor`), else `{ reused: false, secrets, options }`. The child writes its logs to the same stderr, and sends the secret back on a private pipe. The options cannot hold a `logger`, because a function cannot reach the child. |
+| `loadSync(options?)` | Resolves the options and loads the secret in a child Node process, and waits for it. Returns `{ reused: true, options }` when this process or a parent process already published the same secret (see `hasSecretsFor`), else `{ reused: false, secrets, options }`. After a reuse, `readSecrets()` gives the secret, and `options` lets you publish it again with your own `override` or `allowUnsafeKeys`. The child writes its logs to the same stderr, and sends the secret back on a private pipe. The options cannot hold a `logger`, because a function cannot reach the child. |
 | `updateSecret(options, values)` | Merges `values` into the stored secret and into the local copy. Returns the response of AWS. |
 | `publishToEnv(secrets, { source, override, allowUnsafeKeys, onSkip, env }?)` | Puts the secret in `process.env`, or in `env`. Returns the names of the skipped keys, and gives the reason of each to `onSkip`. |
 | `readSecrets({ env }?)` | Returns the secret that this process published, else parses the `AWS_SECRETS_JSON` that a parent process left, else `undefined`. |
@@ -493,10 +494,11 @@ A wrapper does three things, as the Mocha and Playwright wrappers do:
 2. It puts the secret where the tests read it: `publishToEnv`, or the configuration object of the
    runner, as the Cypress plugin does with `config.env`.
 3. It lets the workers reuse the secret: in a process that inherited it, `loadSync` returns
-   `{ reused: true }` and `readSecrets()` returns the secret.
+   `reused: true` and `readSecrets()` returns the secret. When the call asks for `override` or for
+   unsafe keys, the wrapper publishes the secret again with the `options` of the reply.
 
 The [Mocha wrapper](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/mocha/index.js)
-is about 60 lines.
+is about 80 lines.
 
 ## What you see
 

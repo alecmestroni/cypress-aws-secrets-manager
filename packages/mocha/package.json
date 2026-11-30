@@ -1,6 +1,6 @@
 {
   "name": "mocha-aws-secrets-manager",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "Mocha | Load an AWS Secrets Manager secret into process.env before your tests run. Zero code with one --require, or a small programmatic API.",
   "main": "index.js",
   "types": "index.d.ts",
@@ -50,7 +50,7 @@
     "mocha": ">=10"
   },
   "dependencies": {
-    "aws-secrets-manager-core": "^1.0.4"
+    "aws-secrets-manager-core": "^1.0.5"
   },
   "jest": {
     "testEnvironment": "node",

@@ -42,7 +42,7 @@ function loadSync(options = {}) {
     throw new Error(`The secret did not load: the child process stopped with ${end}. Its output is above.`)
   }
   if (!reply.ok) throw new Error(reply.message)
-  if (reply.reused) return { reused: true }
+  if (reply.reused) return isPlainObject(reply.options) ? { reused: true, options: reply.options } : { reused: true }
   rememberArn(reply.options, reply.arn)
   return { reused: false, secrets: reply.secrets, options: reply.options }
 }

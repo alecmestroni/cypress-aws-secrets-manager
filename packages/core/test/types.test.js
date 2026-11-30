@@ -38,22 +38,36 @@ it('the declarations of the four packages compile without the Node types and wit
   }
 })
 
-// Review of 1.0.3: false turns an option off, and a logger can have log in place of info, as at run time. A project
-// with exactOptionalPropertyTypes compiles the declarations too.
-it.each([false, true])('the declarations take false and a log-only logger (exactOptionalPropertyTypes: %s)', (exactOptionalPropertyTypes) => {
+// Compiles the fixtures of the four packages as one project, without the Node types and without skipLibCheck.
+const compileProject = (fixtures, exactOptionalPropertyTypes) => {
   const packages = path.join(__dirname, '..', '..')
-  const fixtures = ['core/test/types/review-1.0.3.ts', 'mocha/test/types/review-1.0.3.ts', 'playwright/test/types/review-1.0.3.ts', 'cypress/test/types/review-3.0.3.ts']
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'casm-types-'))
   const tsconfig = path.join(dir, 'tsconfig.json')
   const compilerOptions = { strict: true, exactOptionalPropertyTypes, noEmit: true, types: [], skipLibCheck: false, target: 'es2022', module: 'commonjs' }
   fs.writeFileSync(tsconfig, JSON.stringify({ compilerOptions, files: fixtures.map((fixture) => path.join(packages, fixture)) }))
   try {
-    const result = spawnSync(process.execPath, [tsc, '-p', tsconfig], { encoding: 'utf8' })
-    expect(result.stdout + result.stderr).toBe('')
-    expect(result.status).toBe(0)
+    return spawnSync(process.execPath, [tsc, '-p', tsconfig], { encoding: 'utf8' })
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+}
+
+// Review of 1.0.3: false turns an option off, and a logger can have log in place of info, as at run time. A project
+// with exactOptionalPropertyTypes compiles the declarations too.
+it.each([false, true])('the declarations take false and a log-only logger (exactOptionalPropertyTypes: %s)', (exactOptionalPropertyTypes) => {
+  const fixtures = ['core/test/types/review-1.0.3.ts', 'mocha/test/types/review-1.0.3.ts', 'playwright/test/types/review-1.0.3.ts', 'cypress/test/types/review-3.0.3.ts']
+  const result = compileProject(fixtures, exactOptionalPropertyTypes)
+  expect(result.stdout + result.stderr).toBe('')
+  expect(result.status).toBe(0)
+})
+
+// Review of 1.0.4: a value that an interface types, a readonly list of key names, and an option that can be undefined.
+// A text value and a list of numbers stay refused.
+it.each([false, true])('the declarations take an interface value, a readonly list and an undefined option (exactOptionalPropertyTypes: %s)', (exactOptionalPropertyTypes) => {
+  const fixtures = ['core/test/types/review-1.0.4.ts', 'mocha/test/types/review-1.0.4.ts', 'playwright/test/types/review-1.0.4.ts', 'cypress/test/types/review-3.0.4.ts']
+  const result = compileProject(fixtures, exactOptionalPropertyTypes)
+  expect(result.stdout + result.stderr).toBe('')
+  expect(result.status).toBe(0)
 })
 
 it('the result of updateSecret fits the AWS SDK type both ways, with exactOptionalPropertyTypes', () => {

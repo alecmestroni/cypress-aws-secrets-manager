@@ -27,7 +27,7 @@ export interface SecretsOptions {
   override?: boolean | undefined
   /** Unsafe key names to put in process.env all the same, such as ['NODE_OPTIONS']. Without it, a key that makes
    * programs run code (NODE_OPTIONS, BASH_ENV, PATH, LD_PRELOAD...) stays out of process.env, and in getSecrets(). */
-  allowUnsafeKeys?: string[] | undefined
+  allowUnsafeKeys?: readonly string[] | undefined
 }
 
 export function loadSecrets(options?: SecretsOptions): Promise<Record<string, unknown>>
@@ -41,5 +41,6 @@ export function getSecrets(): Record<string, unknown>
 /**
  * Merges values into the stored secret and its local copy. When the options name the loaded secret, or when nothing
  * is loaded, it then refreshes the env and the memory of this process. Another secret leaves them as they are.
+ * values is a plain object, also one that an interface types.
  */
-export function updateSecret(values: Record<string, unknown>, options?: SecretsOptions): Promise<UpdateSecretCommandOutput>
+export function updateSecret(values: object, options?: SecretsOptions): Promise<UpdateSecretCommandOutput>
