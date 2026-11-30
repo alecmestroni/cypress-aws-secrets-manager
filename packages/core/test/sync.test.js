@@ -57,6 +57,14 @@ afterEach(() => {
 })
 
 describe('loadSync', () => {
+  // The Mocha and Playwright registers call loadSync: the child checks the file before it reads the secret.
+  it('stops on an option of the wrong type in the configuration file, before it reads the secret', () => {
+    const root = makeRepo({ override: 'yes' })
+    const { reply, output } = run(LOAD, { cwd: root })
+    expect(reply.error).toContain('"override" must be true or false, not a string.')
+    expect(output).not.toContain(SENTINEL)
+  })
+
   it('loads the secret in a child process, from a subfolder, and never prints a value', () => {
     const root = makeRepo()
     const { reply, output, status } = run(LOAD, { cwd: path.join(root, 'ui') })

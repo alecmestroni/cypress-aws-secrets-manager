@@ -247,8 +247,12 @@ describe('validation', () => {
     await expect(resolveOptions({ secretName: 's', baseDir: makeDir() }, { env: {} })).rejects.toThrow(/"region" is missing.*AWS_SECRETS_REGION/s)
   })
 
-  it.each([[''], ['   '], [42], [null]])('refuses %p as secretName', async (secretName) => {
+  it.each([[''], ['   '], [null]])('refuses %p as secretName', async (secretName) => {
     await expect(resolveOptions({ ...base, secretName, baseDir: makeDir() }, { env: {} })).rejects.toThrow(/"secretName" is missing/)
+  })
+
+  it('names a secretName of the wrong type as such, not as missing', async () => {
+    await expect(resolveOptions({ ...base, secretName: 42, baseDir: makeDir() }, { env: {} })).rejects.toThrow('"secretName" must be a text, not a number.')
   })
 
   it('refuses a blank region', async () => {

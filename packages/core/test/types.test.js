@@ -10,3 +10,10 @@ it('loadSync() refuses a logger at compile time, as it does at run time', () => 
   expect(result.stdout + result.stderr).toBe('')
   expect(result.status).toBe(0)
 })
+
+it('resolveOptions() takes and returns override and allowUnsafeKeys, which the configuration file can hold', () => {
+  const fixture = path.join(__dirname, 'types', 'resolve-options.ts')
+  const result = spawnSync(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', fixture], { encoding: 'utf8' })
+  expect(result.stdout + result.stderr).toBe('')
+  expect(result.status).toBe(0)
+})

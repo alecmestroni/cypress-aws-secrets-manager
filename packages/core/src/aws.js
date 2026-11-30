@@ -5,9 +5,10 @@ const converter = require('number-to-words')
 const chalk = require('chalk').stderr
 const path = require('path')
 const fs = require('fs')
+const { pathToFileURL } = require('url')
 const { createLogger, separator } = require('./logger')
 const { createFilePath, getLocalSecrets, writeSecretsToFile } = require('./local-copy')
-const { REPORTED, checkOnMandatoryKeys, isPlainObject, throwException, validateOptions, reasonOf, stripBom } = require('./validate')
+const { REPORTED, isPlainObject, throwException, validateOptions, reasonOf, stripBom } = require('./validate')
 const { loadModule } = require('./load-module')
 const { withSecretLock } = require('./lock')
 
@@ -27,6 +28,38 @@ const parseExact = (text) =>
 
 // An undefined value changes nothing: JSON.stringify would drop the key, and delete it from the secret.
 const definedValues = (values) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
+
+// JSON.stringify drops a function or a Symbol, writes null for NaN and Infinity, and throws on a BigInt. So the
+// stored key would go, or change, without a word. The check runs before the update reads the secret.
+function checkJsonValues(values) {
+  JSON.stringify(values, (key, value) => {
+    const type = typeof value
+    if (type === 'function' || type === 'symbol' || type === 'bigint' || (type === 'number' && !Number.isFinite(value))) {
+      const what = type === 'number' ? String(value) : `a ${type === 'bigint' ? 'BigInt' : type}`
+      throw new Error(`The value of "${key}" is ${what}, which JSON cannot hold. Pass a text, a number, true, false, null, a list or an object.`)
+    }
+    return value
+  })
+}
+
+const settings = {
+  // How long an update waits until a read returns the version that it wrote, or a version newer than the last one.
+  consistencyMs: 10_000
+}
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const versionOf = (response) => ({ versionId: response?.VersionId, createdDate: response?.CreatedDate?.getTime?.() })
+
+// Secrets Manager can answer a read with the version before the last write, for some seconds. A version that is
+// older than the last write of this machine comes from such a server.
+const isOlder = (version, last) => {
+  if (!last?.versionId || !version?.versionId || version.versionId === last.versionId) return false
+  if (version.createdDate === undefined) return false
+  return last.createdDate === undefined || version.createdDate < last.createdDate
+}
+
+// These errors come after a login that worked: the secret, the region or the permissions are wrong.
+const AFTER_LOGIN = new Set(['ResourceNotFoundException', 'AccessDeniedException', 'DecryptionFailure', 'InvalidRequestException', 'InvalidParameterException'])
 
 // The AWS SDK ends each error that needs a new SSO login with this advice.
 const SSO_LOGIN_ADVICE = 'aws sso login'
@@ -80,14 +113,18 @@ async function updateSecret(options, values) {
   if (!isPlainObject(values)) {
     throw new Error('The values to merge must be an object of key/value pairs')
   }
+  const changes = definedValues(values)
+  checkJsonValues(changes)
   const log = createLogger(options)
   const { secretName, kmsKeyId, localDir } = options
   log.info('Updating secret value for secretName: ' + chalk.cyan(secretName) + (kmsKeyId ? ' with kmsKeyId: ' + chalk.cyan(kmsKeyId) : ''))
 
   try {
-    return await withSecretLock(options, async () => {
-      const { client, secretString } = await resolveSecret(options, log)
-      const updatedSecrets = { ...parseExact(secretString), ...definedValues(values) }
+    return await withSecretLock(options, async (versions) => {
+      const read = await resolveSecret(options, log)
+      const { client } = read
+      const { secretString } = isOlder(read.version, versions.last) ? await readNotOlder(client, secretName, versions.last) : read
+      const updatedSecrets = { ...parseExact(secretString), ...changes }
       const response = await client.send(
         new UpdateSecretCommand({
           SecretId: secretName,
@@ -95,6 +132,7 @@ async function updateSecret(options, values) {
           ...(kmsKeyId && { KmsKeyId: kmsKeyId })
         })
       )
+      versions.save(await waitForVersion(client, secretName, response?.VersionId))
       // The local copy wins over AWS on the next run, so a stale one would undo the update.
       if (localDir) {
         const jsonFilePath = resolveFrom(options, createFilePath(localDir, secretName))
@@ -116,6 +154,44 @@ function logSecrets(log, secrets, source) {
   log.log(chalk.green('√ ') + chalk.white('Secret loaded correctly from: ') + chalk.cyan(`< ${source} >`))
 }
 
+// Reads the current version again until it is not older than the last write of this machine. The update then
+// merges into the newest values, and drops no key that the last update added.
+async function readNotOlder(client, secretName, last) {
+  const end = Date.now() + settings.consistencyMs
+  for (let delay = 50; ; delay = Math.min(delay * 2, 1000)) {
+    await sleep(delay)
+    const response = await getSecretValue(client, secretName)
+    parseSecret(response, secretName)
+    if (!isOlder(versionOf(response), last)) return { secretString: response.SecretString }
+    // Without the date of the last write, the read cannot prove it is stale: it goes on, as before.
+    if (Date.now() + delay > end) {
+      if (last.createdDate === undefined) return { secretString: response.SecretString }
+      throw new Error(
+        `Secrets Manager still returns a version of "${secretName}" that is older than the update made on this machine ` +
+          `${Math.round((Date.now() - last.savedAt) / 1000)} seconds ago. The update stopped, so it drops no key. Run it again.`
+      )
+    }
+  }
+}
+
+// The update keeps its lock until a read returns the version that it wrote, so the next update can tell an older
+// read. A newer write of another machine wins, and its date shows that. An error here does not undo the write.
+async function waitForVersion(client, secretName, versionId) {
+  if (!versionId) return undefined
+  const end = Date.now() + settings.consistencyMs
+  for (let delay = 50; ; delay = Math.min(delay * 2, 1000)) {
+    try {
+      const response = await getSecretValue(client, secretName, versionId)
+      if (response?.VersionId === versionId) return versionOf(response)
+    } catch {}
+    if (Date.now() + delay > end) return { versionId }
+    await sleep(delay)
+  }
+}
+
+const getSecretValue = (client, secretName, versionId) =>
+  client.send(new GetSecretValueCommand({ SecretId: secretName, ...(versionId ? { VersionId: versionId } : { VersionStage: 'AWSCURRENT' }) }))
+
 // Returns the client that read the secret, so an update reuses the same credentials.
 async function resolveSecret(options, log) {
   const strategy = options.strategy ?? 'multi'
@@ -127,6 +203,8 @@ async function tryMultiStrategy(options, log) {
   const failures = []
   // The first attempt whose SSO session ended. Another strategy can still succeed.
   let ended
+  // The first attempt that logged in, but did not get the secret.
+  let loggedIn
   for (const [index, strategy] of MULTI_STRATEGIES.entries()) {
     const attempt = index + 1
     let client
@@ -136,15 +214,24 @@ async function tryMultiStrategy(options, log) {
       response = await fetchSecret(client, options.secretName, log)
     } catch (err) {
       log.info(chalk.red(converter.toOrdinal(attempt) + ' attempt FAILED with ERROR: ') + chalk.white(err.message))
-      failures.push(`${strategy}: ${err.message}`)
+      failures.push(`${strategy}: ${reasonOf(err)}`)
       if (!ended && ssoSessionEnded(err)) ended = { profile: profileOf(options, strategy) }
+      if (!loggedIn && AFTER_LOGIN.has(err?.name)) loggedIn = { strategy, reason: reasonOf(err) }
       continue
     }
     // Outside the try: a secret that does not parse is not a login failure to retry.
-    return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString }
+    return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString, version: versionOf(response) }
   }
   const reasons = 'All login attempts have been exhausted. Unable to log in using any supported credential strategy.\n' + failures.join('\n')
   if (ended) throwSessionEnded(log, ended.profile, reasons)
+  if (loggedIn) {
+    throwException(
+      log,
+      `The login of the "${loggedIn.strategy}" strategy worked, but Secrets Manager did not give the secret "${options.secretName}" ` +
+        `in region ${options.region}: ${loggedIn.reason}\nCheck the secret name, the region and the permissions. Every attempt:\n` +
+        failures.join('\n')
+    )
+  }
   throwException(log, reasons)
 }
 
@@ -158,16 +245,11 @@ async function getSecretsFromAws(options, strategy, log) {
     if (ssoSessionEnded(err)) throwSessionEnded(log, profileOf(options, strategy), reasonOf(err))
     throwException(log, err)
   }
-  return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString }
+  return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString, version: versionOf(response) }
 }
 
 async function fetchSecret(client, secretName, log) {
-  const response = await client.send(
-    new GetSecretValueCommand({
-      SecretId: secretName,
-      VersionStage: 'AWSCURRENT'
-    })
-  )
+  const response = await getSecretValue(client, secretName)
   log.info(chalk.green('\n√ ') + 'AWS SDK credentials are set up correctly!\n')
   log.info('Extracting secret from: ' + chalk.cyan('"AWS Secrets Manager"\n'))
   return response
@@ -179,13 +261,15 @@ function parseSecret(response, secretName) {
     throw new Error(`Secret "${secretName}" has no SecretString: binary secrets are not supported`)
   }
   let secrets
+  let parsed = true
   try {
     secrets = JSON.parse(response.SecretString)
   } catch {
-    secrets = undefined
+    parsed = false
   }
   if (!isPlainObject(secrets)) {
-    throw new Error(`Secret "${secretName}" is not a JSON object of key/value pairs: plaintext secrets are not supported`)
+    const kind = !parsed ? 'plaintext secrets are not supported' : `it holds a JSON ${Array.isArray(secrets) ? 'array' : secrets === null ? 'null' : typeof secrets}`
+    throw new Error(`Secret "${secretName}" is not a JSON object of key/value pairs: ${kind}`)
   }
   return secrets
 }
@@ -207,7 +291,8 @@ function createClient(options, strategy, counter, log) {
 }
 
 function setClientWithSSO(options, counter, log) {
-  log.info('\n' + converter.toOrdinal(counter) + ' attempt: Trying to retrieve secrets using profile: ' + chalk.cyan(JSON.stringify(options.profile)))
+  const profile = options.profile ? chalk.cyan(JSON.stringify(options.profile)) : 'none set'
+  log.info('\n' + converter.toOrdinal(counter) + ' attempt: Trying to retrieve secrets using profile: ' + profile)
   if (!options.profile) {
     throw new Error("The 'profile' strategy needs the 'profile' option")
   }
@@ -228,14 +313,34 @@ async function setClientWithCredentials(options, counter, log) {
     throw new Error("The 'credentials' strategy needs the 'pathToCredentials' option")
   }
   // resolve(), not join(): an absolute path keeps the credentials outside the project.
-  const credentials = await readCredentialsFile(resolveFrom(options, options.pathToCredentials))
-  checkOnMandatoryKeys(credentials, MANDATORY_CREDENTIALS, log)
+  const file = resolveFrom(options, options.pathToCredentials)
+  const credentials = await readCredentialsFile(file)
+  // A plain error: 'multi' lists it with the other attempts, so a block of its own would print twice.
+  const missing = MANDATORY_CREDENTIALS.filter((key) => !credentials?.[key])
+  if (missing.length > 0) throw new Error(`The credentials file "${file}" lacks: ${missing.join(', ')}. It needs ${MANDATORY_CREDENTIALS.join(' and ')}.`)
   log.info('\n' + chalk.cyan('\nCredentials imported correctly: ') + chalk.white(JSON.stringify(mask(credentials), null, 1)))
   const { accessKeyId, secretAccessKey, sessionToken } = credentials
   return new SecretsManagerClient({
     region: options.region,
     credentials: { accessKeyId, secretAccessKey, ...(sessionToken && { sessionToken }) }
   })
+}
+
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// The line of the error in the file, from the stack. Empty when the stack does not name the file.
+const lineOf = (err, file) => {
+  const stack = typeof err?.stack === 'string' ? err.stack : ''
+  let real = file
+  try {
+    real = fs.realpathSync(file)
+  } catch {}
+  // require() names the real path of the file, import() its URL, with the query of a fresh read.
+  for (const name of new Set([file, real, pathToFileURL(file).href, pathToFileURL(real).href])) {
+    const line = new RegExp(`${escapeRegExp(name)}(?:\\?[^:\\s]*)?:(\\d+)`).exec(stack)
+    if (line) return ` at line ${line[1]}`
+  }
+  return ''
 }
 
 const isFile = (candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile() === true
@@ -260,7 +365,18 @@ async function readCredentialsFile(filePath) {
   }
   if (['.js', '.cjs', '.mjs'].includes(path.extname(found))) {
     // A fresh read, so changed credentials are seen. An ES module gives its default export.
-    return loadModule(found, { fresh: true })
+    let credentials
+    try {
+      credentials = await loadModule(found, { fresh: true })
+    } catch (err) {
+      // The text of a syntax or reference error can quote the file, so a key. Only the kind and the line go out.
+      // Node gives no line for a syntax error in an ES module: node --check shows it to the user only.
+      const line = lineOf(err, found)
+      const hint = !line && err?.name === 'SyntaxError' ? `: node --check "${found}" shows the line` : ''
+      throw new Error(`Cannot load the credentials file "${found}": ${err?.name ?? 'Error'}${line}. Check its JavaScript${hint}.`)
+    }
+    if (!isPlainObject(credentials)) throw new Error(`The credentials file "${found}" must export an object`)
+    return credentials
   }
   let credentials
   try {
@@ -274,4 +390,4 @@ async function readCredentialsFile(filePath) {
   return credentials
 }
 
-module.exports = { loadSecrets, updateSecret }
+module.exports = { loadSecrets, updateSecret, settings }

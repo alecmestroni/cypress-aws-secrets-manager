@@ -5,7 +5,35 @@ const { createLogger, separator } = require('./logger')
 const STRATEGIES = Object.freeze(['profile', 'default', 'unset', 'credentials', 'multi'])
 const REQUIRED_OPTIONS = ['secretName', 'region']
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
+// The tag tells a Map, a Date or an array from an object, also for an object of another realm (a vm context).
+const isPlainObject = (value) => Object.prototype.toString.call(value) === '[object Object]'
+
+// Names the kind of a wrong value, never the value: an option can sit next to credentials.
+const kindOf = (value) => {
+  if (Array.isArray(value)) return 'a list'
+  const type = typeof value
+  return `${/^[aeiou]/.test(type) ? 'an' : 'a'} ${type}`
+}
+
+// The options that hold a text, when they are set.
+const TEXT_OPTIONS = Object.freeze(['secretName', 'region', 'profile', 'kmsKeyId', 'pathToCredentials', 'localDir', 'baseDir', 'strategy'])
+
+// Returns the message for the first option of the wrong type, or undefined. null counts as not set.
+const wrongType = (options) => {
+  for (const key of TEXT_OPTIONS) {
+    const value = options[key]
+    if (value != null && typeof value !== 'string') return `"${key}" must be a text, not ${kindOf(value)}`
+  }
+  for (const key of ['silent', 'override']) {
+    const value = options[key]
+    if (value != null && typeof value !== 'boolean') return `"${key}" must be true or false, not ${kindOf(value)}`
+  }
+  const keys = options.allowUnsafeKeys
+  if (keys != null && !(Array.isArray(keys) && keys.every((key) => typeof key === 'string'))) {
+    return '"allowUnsafeKeys" must be a list of key names, such as ["NODE_OPTIONS"]'
+  }
+  return undefined
+}
 
 // Windows editors can start a UTF-8 file with a byte order mark. require() drops it; JSON.parse fails on it.
 const stripBom = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
@@ -46,6 +74,8 @@ function validateOptions(options) {
   if (!isPlainObject(options)) {
     throw new Error('The options must be an object')
   }
+  const typeError = wrongType(options)
+  if (typeError) throw new Error(`${typeError}.`)
   checkOnMandatoryKeys(options, REQUIRED_OPTIONS, createLogger(options))
   const strategy = options.strategy ?? 'multi'
   if (!STRATEGIES.includes(strategy)) {
@@ -53,4 +83,4 @@ function validateOptions(options) {
   }
 }
 
-module.exports = { STRATEGIES, REPORTED, isPlainObject, stripBom, checkOnMandatoryKeys, validateOptions, throwException, reasonOf }
+module.exports = { STRATEGIES, REPORTED, isPlainObject, stripBom, checkOnMandatoryKeys, validateOptions, throwException, reasonOf, wrongType }

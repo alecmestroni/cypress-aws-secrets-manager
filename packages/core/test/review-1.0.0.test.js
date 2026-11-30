@@ -480,7 +480,7 @@ describe('an error prints once', () => {
     fs.writeFileSync(path.join(tmp, 'creds.json'), JSON.stringify({ accessKeyId: 'AKIAEXAMPLE' }))
 
     await expect(core.loadSecrets({ ...config, strategy: 'credentials', pathToCredentials: 'creds.json', baseDir: tmp })).rejects.toThrow(
-      'The object MUST contain these mandatory properties'
+      'lacks: secretAccessKey'
     )
 
     expect(count(printed(), 'Incorrect plugin configuration!')).toBe(1)

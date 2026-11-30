@@ -398,7 +398,7 @@ describe('the options are checked before any AWS read', () => {
   it('checks the options of the configuration file too', async () => {
     const project = makeDir({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'n', region: 'r', override: 'yes' }) })
 
-    await expect(api.loadSecrets({ baseDir: project, logger })).rejects.toThrow('override must be true or false.')
+    await expect(api.loadSecrets({ baseDir: project, logger })).rejects.toThrow('"override" must be true or false, not a string.')
     noCoreCall()
   })
 })

@@ -67,7 +67,7 @@ describe('secret values never reach the logs', () => {
 
     const err = await failure(core.loadSecrets({ ...config, strategy: 'credentials', pathToCredentials: 'creds.json', baseDir: tmp }))
 
-    expect(err.message).toContain('MUST contain these mandatory properties')
+    expect(err.message).toContain('lacks: secretAccessKey')
     expect(printed()).toContain('secretAccessKey')
     expect(printed()).not.toContain('AKIAEXAMPLELEAK')
     expect(printed()).not.toContain('TOKENLEAK')

@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { STRATEGIES, isPlainObject, stripBom } = require('./validate')
+const { STRATEGIES, isPlainObject, stripBom, wrongType } = require('./validate')
 const { loadModule } = require('./load-module')
 
 // The first file found wins. A .mjs file loads through import().
@@ -96,7 +96,11 @@ const readEnvOptions = (env) => {
   return options
 }
 
+// The type check comes first: a number is set, not missing. It also checks override and allowUnsafeKeys, which
+// the wrappers read from the same file, so a wrong value fails before the secret loads.
 const validate = (options) => {
+  const typeError = wrongType(options)
+  if (typeError) throw new Error(`${typeError}. Set it in one of: ${placesFor(typeError.match(/^"(\w+)"/)[1])}.`)
   for (const key of ['secretName', 'region']) {
     if (typeof options[key] !== 'string' || !options[key].trim()) {
       throw new Error(`"${key}" is missing. Set it in one of: ${placesFor(key)}.`)
@@ -109,6 +113,7 @@ const validate = (options) => {
 
 // Order, lowest first: the file, the options passed in code, the environment.
 async function resolveOptions(options = {}, { env = process.env } = {}) {
+  if (options?.baseDir != null && typeof options.baseDir !== 'string') throw new Error('"baseDir" must be a text: the path of a folder.')
   const baseDir = path.resolve(options?.baseDir ?? process.cwd())
   const filePath = findConfigFile(baseDir)
   const fromFile = filePath ? anchorPaths(await readConfigFile(filePath), path.dirname(filePath), baseDir) : {}

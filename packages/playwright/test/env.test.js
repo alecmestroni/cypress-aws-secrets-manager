@@ -351,7 +351,7 @@ describe('the options are checked before any AWS read', () => {
   it('checks the options of the configuration file too', async () => {
     writeFile(dir, 'aws-secrets.config.json', JSON.stringify({ ...base, override: 'yes' }))
 
-    await expect(loadSecrets({ baseDir: dir, logger })).rejects.toThrow('override must be true or false.')
+    await expect(loadSecrets({ baseDir: dir, logger })).rejects.toThrow('"override" must be true or false, not a string.')
     noCoreCall()
   })
 })
