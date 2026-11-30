@@ -10,7 +10,7 @@ const SECRET = { API_URL: 'from-secret', NODE_OPTIONS: '--max-old-space-size=409
 const SOURCE = JSON.stringify(['eu-west-1', 'my/secret', 'arn:aws:secretsmanager:eu-west-1:111111111111:secret:my/secret-AbCdEf'])
 
 // NODE_OPTIONS of the shell comes back after each test. A parent process published the secret: API_URL kept the
-// value of the user, and NODE_OPTIONS stayed out.
+// value of the user, and NODE_OPTIONS stayed out. Since core 1.0.6, AWS_SECRETS_SKIPPED names both.
 let saved
 beforeEach(() => {
   saved = process.env.NODE_OPTIONS
@@ -19,6 +19,7 @@ beforeEach(() => {
   clearEnv(KEYS)
   process.env.AWS_SECRETS_JSON = JSON.stringify(SECRET)
   process.env.AWS_SECRETS_SOURCE = SOURCE
+  process.env.AWS_SECRETS_SKIPPED = JSON.stringify(['API_URL', 'NODE_OPTIONS'])
   process.env.API_URL = 'mine'
   process.env.OK = 'fine'
 })

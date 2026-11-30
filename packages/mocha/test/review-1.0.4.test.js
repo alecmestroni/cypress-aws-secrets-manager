@@ -11,12 +11,14 @@ let core
 let api
 
 // A parent process published the secret: API_URL kept the value of the user, and NODE_OPTIONS stayed out.
+// Since core 1.0.6, AWS_SECRETS_SKIPPED names both, so a reuse can try them again.
 beforeEach(() => {
   core = require('aws-secrets-manager-core')
   core.loadSync.mockReset()
   api = require('../index')
   process.env.AWS_SECRETS_JSON = JSON.stringify(SECRET)
   process.env.AWS_SECRETS_SOURCE = SOURCE
+  process.env.AWS_SECRETS_SKIPPED = JSON.stringify(['API_URL', 'NODE_OPTIONS'])
   process.env.API_URL = 'mine'
   process.env.OK = 'fine'
 })

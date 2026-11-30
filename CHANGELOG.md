@@ -3,6 +3,31 @@
 Each package has its own version number. An entry names each package that it releases, with its
 version.
 
+## aws-secrets-manager-core 1.0.6, mocha-aws-secrets-manager 1.0.6, playwright-aws-secrets-manager 1.0.6
+
+A fix for a regression of 1.0.5 that a new review of the published 1.0.5 found. It was reproduced on
+1.0.5 first, and its tests fail on 1.0.5. cypress-aws-secrets-manager 3.0.5 does not change.
+
+### mocha-aws-secrets-manager 1.0.6 and playwright-aws-secrets-manager 1.0.6
+
+- A reuse no longer undoes what the process changed after the load. With `override: true` or a list in
+  `allowUnsafeKeys` in the configuration file, 1.0.5 placed every key of the secret again in each
+  Playwright worker, and in each Mocha worker that requires the register. So a value that a global
+  setup gave after the load, such as the URL of a server that it starts, came back as the value of the
+  secret, and a key that it removed came back. Now a reuse tries again only the keys that the first
+  load skipped, with the `override` and `allowUnsafeKeys` of its own call. A second call that asks for
+  more still places them, in the same process and in a child process.
+- Both depend on `aws-secrets-manager-core` ^1.0.6.
+
+### aws-secrets-manager-core 1.0.6
+
+- `publishToEnv()` writes `AWS_SECRETS_SKIPPED`: the names of the keys that it skipped for `'set'` or
+  `'unsafe'`, never a value. A publish that skips no such key removes it. Child processes inherit it.
+- `publishToEnv()` takes `onlySkipped: true`, for a reuse: it tries only the keys that
+  `AWS_SECRETS_SKIPPED` names, and leaves every other key as the process has it.
+- `AWS_SECRETS_SKIPPED`, in any case, is a reserved name: a secret key of that name stays out, as
+  `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE` do. The constant is `SKIPPED_VARIABLE`.
+
 ## aws-secrets-manager-core 1.0.5, mocha-aws-secrets-manager 1.0.5, playwright-aws-secrets-manager 1.0.5, cypress-aws-secrets-manager 3.0.5
 
 Fixes for the bugs that four new reviews of the published 1.0.4 and 3.0.4 found, and for a lock race on

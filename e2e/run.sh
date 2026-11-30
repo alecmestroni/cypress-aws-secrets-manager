@@ -95,9 +95,11 @@ case "$RUNNER" in
     # updateSecret changes process.env of its worker, so no loads spec may run there after it.
     npx mocha --parallel --require mocha-aws-secrets-manager/register test/loads.spec.js
     npx mocha --parallel --require mocha-aws-secrets-manager/register test/updates.spec.js
+    # override: true, and a global setup that changes process.env after the load: the workers keep its values.
+    npx mocha --parallel --require ./load-override.js test/after-load.spec.js
     MERGED='{"E2E_USER":"mocha-user","E2E_TOKEN":"mocha-rotated-token","ROTATED":"rotated-mocha"}'
     # One read per run, and one by updateSecret. A worker reuses the secret it inherited and reads nothing.
-    GETS=6
+    GETS=7
     ;;
   playwright)
     # playwright.config.ts imports the register. The update runs last, for the same reason as Mocha.
@@ -107,9 +109,11 @@ case "$RUNNER" in
     e2e_json_report pw-report.json pw-report.err
     npx playwright test -c playwright.global-setup.config.js tests/loads.spec.js
     npx playwright test tests/updates.spec.js
+    # override: true, and a global setup that changes process.env after the load: the workers keep its values.
+    npx playwright test -c playwright.override.config.js tests/after-load.spec.js
     MERGED='{"E2E_USER":"pw-user","E2E_TOKEN":"pw-rotated-token","ROTATED":"rotated-pw"}'
     # One read per run, and one by updateSecret. A worker reuses the secret it inherited and reads nothing.
-    GETS=5
+    GETS=6
     ;;
 esac
 

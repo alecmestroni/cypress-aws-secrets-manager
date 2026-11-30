@@ -415,7 +415,8 @@ core.publishToEnv(secrets, {
   source: options, // writes the region, the name and the ARN to AWS_SECRETS_SOURCE
   override: false, // true replaces a variable that holds another value
   allowUnsafeKeys: [], // the keys that make programs run code, to put in process.env all the same
-  onSkip: (key, reason) => {} // called for each skipped key, with the reason
+  onSkip: (key, reason) => {}, // called for each skipped key, with the reason
+  onlySkipped: false // true for a reuse: try again only the keys that the last publish skipped
 })
 ```
 
@@ -432,14 +433,20 @@ core.publishToEnv(secrets, {
   that still holds the value published last, by this process or a parent process, is refreshed.
 - A key that is not a valid variable name stays out: an empty name, or one with `=` or a NUL character.
   A value with a NUL character stays out too, because the system would cut it at that character.
-- The keys `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE`, in any case, stay out: the core sets these
-  variables itself.
+- The keys `AWS_SECRETS_JSON`, `AWS_SECRETS_SOURCE` and `AWS_SECRETS_SKIPPED`, in any case, stay out:
+  the core sets these variables itself.
 - A key that makes programs run code stays out, unless `allowUnsafeKeys` lists it.
 - It returns the names of the keys it skipped. Each one stays in `AWS_SECRETS_JSON`. `onSkip` gets
   the reason of each: `'invalid'` for a name or a value that cannot go in `process.env`, or a reserved
   name, `'unsafe'` for a key that makes programs run code, and `'set'` for a variable that holds
   another value. Only `'set'` yields to `override`. An `onSkip` that is not a function or `null` stops
   before the first variable changes.
+- `AWS_SECRETS_SKIPPED` names the keys that it skipped for `'set'` or `'unsafe'`: the keys that
+  `override` or `allowUnsafeKeys` can let in. It holds names only, never a value, and a publish that
+  skips no such key removes it. With `onlySkipped: true`, `publishToEnv()` tries only these keys again,
+  with its own options, and leaves every other key as the process has it. A reuse in a worker or a child
+  process then never undoes a change that the process made after the load, such as a value that a
+  global setup gives. Without the variable, it places nothing.
 - AWS limits a secret to 64 KB, and one variable holds 128 KB on Linux, so child processes start with
   any secret.
 - `AWS_SECRETS_JSON` holds one secret: a second `publishToEnv()` replaces it.
@@ -478,7 +485,7 @@ secret can set a variable in every process that loads it: give that access only 
 | `checkOnMandatoryKeys(object, keys, log?)` | Logs the missing keys, and throws, when a key of `keys` is missing in `object`, or holds a falsy value such as `''`, `0` or `false`. |
 | `isPlainObject(value)` | Says whether `value` is a plain object: not a list, a `Map`, a `Date` or `null`. |
 | `resetEnvState()` | A test helper: forgets the memory, as a new process would. |
-| `STRATEGIES`, `CONFIG_FILES`, `ENV_OPTIONS`, `JSON_VARIABLE`, `SOURCE_VARIABLE`, `separator` | The constants that the wrappers share. |
+| `STRATEGIES`, `CONFIG_FILES`, `ENV_OPTIONS`, `JSON_VARIABLE`, `SOURCE_VARIABLE`, `SKIPPED_VARIABLE`, `separator` | The constants that the wrappers share. |
 
 The types are in [`index.d.ts`](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/index.d.ts).
 They need neither the Node types nor the AWS SDK types: the package declares
