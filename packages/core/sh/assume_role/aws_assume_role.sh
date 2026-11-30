@@ -90,6 +90,10 @@ function set_environment {
     local account_var="ACCOUNT_ID_${ENV}"
     AWS_PROFILE="${!profile_var}"
     ACCOUNT_ID="${!account_var}"
+    # The script passes --profile itself. The command must not see a profile: the AWS SDK for
+    # JavaScript v3 prefers it to the role keys, and it hides the [default] profile of the file.
+    export -n AWS_PROFILE
+    unset AWS_DEFAULT_PROFILE
 
     return 0
 }
@@ -458,6 +462,8 @@ function write_user_and_method {
 # Function to validate AWS credentials
 function valid_credentials {
     local CURRENT_MS=$(date -u +"%s")
+    # Read the exported values first: the locals below hide them.
+    local ENV_EXPIRATION="$AWS_CREDENTIALS_EXPIRATION" ENV_ACCOUNT_ID="$AWS_ACCOUNT_ID"
     local AWS_CREDENTIALS_EXPIRATION
     local AWS_ACCOUNT_ID
 
@@ -476,8 +482,9 @@ function valid_credentials {
     # Check if AWS_METHOD is 'export'
     elif [[ "$AWS_METHOD" == 'export' ]]; then
         # Check if all required AWS credentials exist in environment
-        if [[ -n "$AWS_ACCESS_KEY_ID" ]] && [[ -n "$AWS_SECRET_ACCESS_KEY" ]] && [[ -n "$AWS_SESSION_TOKEN" ]] && [[ -n "$AWS_CREDENTIALS_EXPIRATION" ]]; then
-            AWS_CREDENTIALS_EXPIRATION="$AWS_CREDENTIALS_EXPIRATION"
+        if [[ -n "$AWS_ACCESS_KEY_ID" ]] && [[ -n "$AWS_SECRET_ACCESS_KEY" ]] && [[ -n "$AWS_SESSION_TOKEN" ]] && [[ -n "$ENV_EXPIRATION" ]]; then
+            AWS_CREDENTIALS_EXPIRATION="$ENV_EXPIRATION"
+            AWS_ACCOUNT_ID="$ENV_ACCOUNT_ID"
         else
             printf "\n"
             log_warning "Missing AWS credentials in environment."
@@ -500,7 +507,7 @@ function valid_credentials {
         log_warning "Incorrect AWS IAM credentials (expired or invalid)."
         return 1
     else
-        local difference=$((((AWS_CREDENTIALS_EXPIRATION - CURRENT_MS) % 3600) / 60))
+        local difference=$(((AWS_CREDENTIALS_EXPIRATION - CURRENT_MS) / 60))
         log_info "Time remaining until credential expiration: $difference minutes"
         return 0
     fi
@@ -546,19 +553,26 @@ function login_with_sso {
     printf "\n"
     log_info "Logging in using AWS SSO..."
     printf "\n"
-        local line browser_failed=false
-        while IFS= read -r line; do
+        local line browser_failed=false login_status flag
+        flag=$(mktemp) && rm -f "$flag" || return 1
+        # A pipeline, not a process substitution: PIPESTATUS keeps the exit status of aws on bash 3.2.
+        # The loop runs in a subshell, so it leaves a flag file instead of a variable.
+        aws sso login --profile "$AWS_PROFILE" 2>&1 | while IFS= read -r line; do
             printf '%s\n' "$line"
             # The AWS CLI waits for the login. Without a browser, the person opens the URL that it printed.
-            if [[ $browser_failed == false ]] && browser_open_failed "$line"; then
-                browser_failed=true
+            if [[ ! -e $flag ]] && browser_open_failed "$line"; then
+                : >"$flag"
                 log_warning "The login cannot open a browser. Open the URL above in a browser, and log in there."
             fi
-        done < <(aws sso login --profile "$AWS_PROFILE" 2>&1)
+        done
+        login_status=${PIPESTATUS[0]}
+        if [[ -e $flag ]]; then browser_failed=true; fi
+        rm -f "$flag"
         # One login only. On WSL, wslu opens the browser at the next login.
         if [[ $browser_failed == true ]] && is_wsl; then
             offer_wslu || true
         fi
+        return "$login_status"
     else
         log_info "Session for account_id: $ACCOUNT_ID still valid..."
     fi

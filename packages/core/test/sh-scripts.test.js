@@ -28,9 +28,13 @@ case "$1 $2" in
     [ -n "$STUB_ACCOUNT" ] || { echo 'Error when retrieving token from sso: Token has expired' >&2; exit 255; }
     echo "$STUB_ACCOUNT" ;;
   'sso login')
-    [ -z "$STUB_LOGIN_OUTPUT" ] || printf '%s\\n' "$STUB_LOGIN_OUTPUT" ;;
+    [ -z "$STUB_LOGIN_OUTPUT" ] || printf '%s\\n' "$STUB_LOGIN_OUTPUT"
+    exit "\${STUB_LOGIN_STATUS:-0}" ;;
   'sts assume-role')
-    [ -z "$STUB_ARGS" ] || printf '[%s]' "$@" > "$STUB_ARGS" ;;
+    [ -z "$STUB_ARGS" ] || printf '[%s]' "$@" > "$STUB_ARGS"
+    [ -z "$STUB_STS" ] || printf '%s' "$STUB_STS" ;;
+  'configure list-profiles')
+    [ -z "$STUB_PROFILES" ] || echo "$STUB_PROFILES" ;;
   '--version ')
     echo 'aws-cli/2.17.0 Python/3.12.6 Linux/6.8 exe/x86_64' ;;
 esac
@@ -218,6 +222,49 @@ describePosix('sh/assume_role: aws_authenticate.sh runs the aws_assume_role.sh o
     expect(code).toBe(1)
   })
 
+  // The whole template, with a saved method and a valid SSO session: the command is what the script hands the keys to.
+  function runTemplate({ method, env = {}, command }) {
+    installCore()
+    const caller = install(template, 'aws_authenticate.sh', { configured: true })
+    fs.writeFileSync(caller, fs.readFileSync(caller, 'utf8').replace('ROLE_NAME=""', 'ROLE_NAME="it-role"'))
+    fs.writeFileSync(path.join(project, 'aws_user_identifier.json'), JSON.stringify({ USER_IDENTIFIER: 'XXXalice', AWS_METHOD: method }))
+    const sts = { Credentials: { AccessKeyId: 'AKIANEW', SecretAccessKey: 'new-secret', SessionToken: 'new-token' }, AssumedRoleUser: { Arn: `arn:aws:sts::${ACCOUNT}:assumed-role/it-role/s` } }
+    return run([caller, 'test', command], { STUB_ACCOUNT: ACCOUNT, STUB_PROFILES: PROFILE, STUB_STS: JSON.stringify(sts), ...env })
+  }
+
+  // The AWS SDK for JavaScript v3 uses a profile before the role keys, so the command must not see one.
+  it.each(['export', 'credentials'])('the %s method hides AWS_PROFILE and AWS_DEFAULT_PROFILE from the command, and still uses the profile itself', (method) => {
+    const env = { AWS_PROFILE: 'my-dev-profile', AWS_DEFAULT_PROFILE: 'my-default-profile', STUB_ACCOUNT: '222222222222' }
+    // The command is `env`: it lists what the command sees.
+    const { code, out, calls } = runTemplate({ method, env, command: 'env' })
+    expect(out).not.toMatch(/^AWS_(DEFAULT_)?PROFILE=/m)
+    expect(/^AWS_ACCESS_KEY_ID=AKIANEW$/m.test(out)).toBe(method === 'export')
+    expect(calls.filter((call) => call.startsWith('aws sts assume-role'))[0]).toContain(`--profile ${PROFILE}`)
+    expect(code).toBe(0)
+  })
+
+  // The exit status of aws sso login was lost, so the script went on to assume the role.
+  it('a failed SSO login stops the script with the login error, before any assume-role call', () => {
+    const { code, out, calls } = runTemplate({ method: 'export', command: 'echo COMMAND-RAN', env: { STUB_ACCOUNT: '', STUB_LOGIN_STATUS: '1', STUB_LOGIN_OUTPUT: 'login refused' } })
+    expect(out).toContain('AWS SSO login failed.')
+    expect(out).not.toContain("Assuming role 'it-role' failed.")
+    expect(calls.filter((call) => call.startsWith('aws sts assume-role'))).toEqual([])
+    expect(out).not.toContain('COMMAND-RAN')
+    expect(code).toBe(1)
+  })
+
+  // valid_credentials hid the exported values with empty locals, so the script assumed the role again.
+  it('the export method reuses the valid credentials of the environment, and calls no assume-role', () => {
+    const expiration = String(Math.floor(Date.now() / 1000) + 3000)
+    const env = { AWS_ACCESS_KEY_ID: 'AKIAKEEP', AWS_SECRET_ACCESS_KEY: 'keep', AWS_SESSION_TOKEN: 'keep', AWS_CREDENTIALS_EXPIRATION: expiration, AWS_ACCOUNT_ID: ACCOUNT }
+    const { code, out, calls } = runTemplate({ method: 'export', command: 'env', env })
+    expect(out).toContain('Time remaining until credential expiration')
+    expect(out).not.toContain('Missing AWS credentials in environment.')
+    expect(calls.filter((call) => call.startsWith('aws sts assume-role'))).toEqual([])
+    expect(out).toMatch(/^AWS_ACCESS_KEY_ID=AKIAKEEP$/m)
+    expect(code).toBe(0)
+  })
+
   it.each(SH_SHELLS)('started with %s, as the 2.3.4 README showed, it runs the core script with bash', (shell) => {
     installCore()
     const { code, out } = run([install(template, 'aws_authenticate.sh'), 'test', 'echo COMMAND-RAN'], {}, shell)
@@ -295,6 +342,11 @@ describePosix('sh/assume_role: aws_assume_role.sh', () => {
     const out = validCredentials({ expiresIn: 3600 })
     expect(out).toContain('Time remaining until credential expiration')
     expect(out).toContain('exit=0')
+  })
+
+  // The expiration is in seconds: 125 minutes left must not print as 5.
+  it('valid_credentials prints the real number of minutes left, not the minutes modulo one hour', () => {
+    expect(validCredentials({ expiresIn: 125 * 60 + 30 })).toContain('expiration: 125 minutes')
   })
 
   it('valid_credentials refuses expired credentials, and credentials of another account', () => {
