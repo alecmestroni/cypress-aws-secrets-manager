@@ -15,14 +15,24 @@ const kindOf = (value) => {
   return `${/^[aeiou]/.test(type) ? 'an' : 'a'} ${type}`
 }
 
-// The options that hold a text, when they are set.
-const TEXT_OPTIONS = Object.freeze(['secretName', 'region', 'profile', 'kmsKeyId', 'pathToCredentials', 'localDir', 'baseDir', 'strategy'])
+// The options that hold a text, when they are set. false turns one off, as in 1.0.1: Cypress gives false for
+// --env AWS_SECRETS_LOCAL_DIR=false, and JavaScript for `ci && '.secrets'`. A strategy gets its own message.
+const TEXT_OPTIONS = Object.freeze(['secretName', 'region', 'profile', 'kmsKeyId', 'pathToCredentials', 'localDir', 'baseDir'])
+const withoutOff = (options) => Object.fromEntries(Object.entries(options).filter(([key, value]) => !(value === false && TEXT_OPTIONS.includes(key))))
+
+// The core writes the progress lines to info, else to log, and the warnings and the errors to their own methods.
+const isLogger = (value) =>
+  (typeof value === 'object' || typeof value === 'function') &&
+  value !== null &&
+  [value.info, value.log].some((method) => typeof method === 'function') &&
+  typeof value.warn === 'function' &&
+  typeof value.error === 'function'
 
 // Returns the message for the first option of the wrong type, or undefined. null counts as not set.
 const wrongType = (options) => {
   for (const key of TEXT_OPTIONS) {
     const value = options[key]
-    if (value != null && typeof value !== 'string') return `"${key}" must be a text, not ${kindOf(value)}`
+    if (value != null && value !== false && typeof value !== 'string') return `"${key}" must be a text, not ${kindOf(value)}`
   }
   for (const key of ['silent', 'override']) {
     const value = options[key]
@@ -31,6 +41,9 @@ const wrongType = (options) => {
   const keys = options.allowUnsafeKeys
   if (keys != null && !(Array.isArray(keys) && keys.every((key) => typeof key === 'string'))) {
     return '"allowUnsafeKeys" must be a list of key names, such as ["NODE_OPTIONS"]'
+  }
+  if (options.logger != null && !isLogger(options.logger)) {
+    return '"logger" must be an object with info (or log), warn and error functions, such as console'
   }
   return undefined
 }
@@ -70,17 +83,20 @@ function checkOnMandatoryKeys(objectToControl, mandatoryKeys, log = createLogger
   throwException(log, 'The object MUST contain these mandatory properties: ' + mandatoryKeys)
 }
 
-function validateOptions(options) {
-  if (!isPlainObject(options)) {
+// Returns the options without the settings that false turns off, so the rest of the core sees them as not set.
+function validateOptions(input) {
+  if (!isPlainObject(input)) {
     throw new Error('The options must be an object')
   }
-  const typeError = wrongType(options)
+  const typeError = wrongType(input)
   if (typeError) throw new Error(`${typeError}.`)
+  const options = withoutOff(input)
   checkOnMandatoryKeys(options, REQUIRED_OPTIONS, createLogger(options))
   const strategy = options.strategy ?? 'multi'
   if (!STRATEGIES.includes(strategy)) {
     throw new Error(`Invalid strategy "${strategy}". Use one of: ${STRATEGIES.join(', ')}.`)
   }
+  return options
 }
 
-module.exports = { STRATEGIES, REPORTED, isPlainObject, stripBom, checkOnMandatoryKeys, validateOptions, throwException, reasonOf, wrongType }
+module.exports = { STRATEGIES, REPORTED, isPlainObject, stripBom, checkOnMandatoryKeys, validateOptions, throwException, reasonOf, wrongType, withoutOff }

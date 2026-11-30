@@ -2,8 +2,7 @@ const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
 const { isPlainObject, stripBom } = require('./validate')
-
-const ARN_REGEX = /^arn:aws[\w-]*:secretsmanager:[^:]+:[^:]+:secret:(.+)$/
+const { secretKeyOf } = require('./secret-key')
 
 // Windows refuses a rename or a read while another process renames the file, holds it open or scans
 // it. That lasts milliseconds, so the rename and the read try again for a short time.
@@ -24,10 +23,10 @@ const renameOver = (from, to) => {
   }
 }
 
-// A full ARN keeps its random suffix in the file name, so two secrets never share one file.
+// A full ARN gives the file of its name, so an update by ARN refreshes the copy that a load by name reads.
 const createFilePath = (directory, secretName) => {
-  const arn = secretName.match(ARN_REGEX)
-  const filePath = path.join(directory, (arn ? arn[1] : secretName) + '.json')
+  const [, name] = secretKeyOf({ secretName })
+  const filePath = path.join(directory, name + '.json')
   const relative = path.relative(directory, filePath)
   if (relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
     throw new Error(`The secret name "${secretName}" resolves outside the local secrets directory`)

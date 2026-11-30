@@ -192,12 +192,13 @@ describe('updateSecret', () => {
 })
 
 describe('local copy', () => {
-  it('gives two ARNs with dashes in the name two different files', () => {
+  // An ARN gives the file of its name, so an update by ARN refreshes the copy that a load by name reads.
+  it('gives two ARNs with dashes in the name two different files, the files of their names', () => {
     const a = createFilePath('d', 'arn:aws:secretsmanager:eu-west-2:111122223333:secret:team-app-db-AbCdEf')
     const b = createFilePath('d', 'arn:aws:secretsmanager:eu-west-2:111122223333:secret:team-web-api-XyZ123')
 
-    expect(a).toBe(path.join('d', 'team-app-db-AbCdEf.json'))
-    expect(b).toBe(path.join('d', 'team-web-api-XyZ123.json'))
+    expect(a).toBe(path.join('d', 'team-app-db.json'))
+    expect(b).toBe(path.join('d', 'team-web-api.json'))
   })
 
   it('refuses a secret name that leaves the directory', async () => {

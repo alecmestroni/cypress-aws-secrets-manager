@@ -28,11 +28,17 @@ function checkConfig(config, log) {
   core.checkOnMandatoryKeys(config, MANDATORY_KEYS, log)
 }
 
+// Cypress turns --env AWS_SECRETS_LOCAL_DIR=2024 into a number, and a folder name is text. It turns =false into
+// false, which turns the local copy off, as in 2.x. The core names its own option, so the plugin names this one.
+function localDirOf(value) {
+  if (typeof value === 'number') return String(value)
+  if (value == null || value === false || typeof value === 'string') return value
+  throw new Error(`AWS_SECRETS_LOCAL_DIR must be a folder name, not ${value === true ? 'true' : Array.isArray(value) ? 'a list' : `a ${typeof value}`}.`)
+}
+
 // Cypress keeps the settings in config.env. The core takes one options object.
-// Cypress turns --env AWS_SECRETS_LOCAL_DIR=2024 into a number, and a folder name is text.
 function toCoreOptions(env, config, directory) {
   const { secretName, region, profile, kmsKeyId, pathToCredentials } = config
-  const localDir = env.AWS_SECRETS_LOCAL_DIR
   return {
     secretName,
     region,
@@ -40,7 +46,7 @@ function toCoreOptions(env, config, directory) {
     kmsKeyId,
     pathToCredentials,
     strategy: env.AWS_SSO_STRATEGY ?? 'multi',
-    localDir: typeof localDir === 'number' ? String(localDir) : localDir,
+    localDir: localDirOf(env.AWS_SECRETS_LOCAL_DIR),
     baseDir: directory ?? process.cwd(),
     silent: env.ENV_LOG_MODE === 'silent',
     logger: toConsole

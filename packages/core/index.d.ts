@@ -1,6 +1,20 @@
-import type { UpdateSecretCommandOutput } from '@aws-sdk/client-secrets-manager'
-
-export type { UpdateSecretCommandOutput }
+/**
+ * The result of updateSecret: the response of UpdateSecret in the AWS SDK. Declared here, so a project needs neither
+ * the AWS SDK types nor the Node types, which the SDK types need. It fits the SDK type of the same name.
+ */
+export interface UpdateSecretCommandOutput {
+  ARN?: string
+  Name?: string
+  VersionId?: string
+  $metadata: {
+    httpStatusCode?: number
+    requestId?: string
+    extendedRequestId?: string
+    cfId?: string
+    attempts?: number
+    totalRetryDelay?: number
+  }
+}
 
 /** 'multi' tries profile, default, unset, then credentials. */
 export type Strategy = 'profile' | 'default' | 'unset' | 'credentials' | 'multi'
@@ -31,7 +45,7 @@ export interface CoreOptions {
   baseDir?: string
   /** Hides the progress lines. Status lines, warnings and errors still print. */
   silent?: boolean
-  /** Default console. */
+  /** Default: every line goes to stderr. */
   logger?: Logger
 }
 
@@ -95,9 +109,14 @@ export interface ResolvedOptions extends CoreOptions {
   allowUnsafeKeys?: string[]
 }
 
+/** Why publishToEnv skips a key: an invalid or reserved name or a value with a NUL character, an unsafe name, or a variable of another value. */
+export type SkipReason = 'invalid' | 'unsafe' | 'set'
+
 export interface PublishOptions extends ResolveEnvironment {
   /** Replace variables that someone else set. Default false. */
   override?: boolean
+  /** Called for each skipped key, with the reason. Only 'set' yields to override. */
+  onSkip?: (key: string, reason: SkipReason) => void
   /** The options that named the secret. Without it, AWS_SECRETS_SOURCE is removed, and no child process reuses the secret. */
   source?: Pick<CoreOptions, 'secretName' | 'region'>
   /** Unsafe key names to put in the environment all the same, such as ['NODE_OPTIONS']. See isUnsafeEnvName. */
@@ -128,7 +147,7 @@ export function hasSecretsFor(source: Partial<Pick<CoreOptions, 'secretName' | '
 
 export type LoadSyncResult =
   | { reused: true }
-  | { reused: false; secrets: Secrets; options: Omit<CoreOptions, 'logger'> & Record<string, unknown> }
+  | { reused: false; secrets: Secrets; options: Omit<ResolvedOptions, 'logger'> & Record<string, unknown> }
 
 /**
  * Resolves the options and loads the secret in a child Node process, and waits for it.

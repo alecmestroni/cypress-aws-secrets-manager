@@ -59,7 +59,9 @@ The upgrade takes three steps:
    stops and prints the migration steps. Under dash, the `sh` of Debian, Ubuntu and WSL, the old SSO
    copy runs your command without a login: see MIGRATION.md.
 
-Your `cypress.config.js`, `getSecretFromAWS`, the `updateSecret` task and every setting stay the same.
+Your `cypress.config.js`, `getSecretFromAWS`, the `updateSecret` task and every setting stay the same,
+unless your config sets both config names: then `AWS_SECRET_MANAGER_CONFIG` wins, where 2.3.4 used
+`awsSecretsManagerConfig`.
 The TypeScript types are stricter, and the package also exports `updateSecret`, to call in Node.
 [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md) gives
 the steps and every change that you can see, and the
@@ -182,7 +184,7 @@ The plugin reads four settings from `config.env`:
 | --- | --- | --- | --- |
 | `AWS_SECRET_MANAGER_CONFIG` | Yes | | The secret and how to reach it: see the next table. Without it, the plugin prints a warning and Cypress runs without secrets. |
 | `AWS_SSO_STRATEGY` | No | `multi` | How to get AWS credentials. See [Login strategies](#login-strategies). |
-| `AWS_SECRETS_LOCAL_DIR` | No | | The folder of the local copy. See [Work offline with a local copy](#work-offline-with-a-local-copy). Cypress reads `--env AWS_SECRETS_LOCAL_DIR=1e3` as the number 1000, so the folder is `1000`: give a name with a letter, such as `secrets-2024`. |
+| `AWS_SECRETS_LOCAL_DIR` | No | | The folder of the local copy. See [Work offline with a local copy](#work-offline-with-a-local-copy). On the command line, Cypress turns a value that reads as a number into a number, and `true`, `false`, `NaN` and `Infinity` into other types: `--env AWS_SECRETS_LOCAL_DIR=1e3` gives the folder `1000`. `false`, `NaN` and `Infinity` turn the local copy off, and `true` stops with an error. Give a name that does not read as a number, such as `secrets-2024`. |
 | `ENV_LOG_MODE` | No | | `silent` hides the progress lines. The status line, the warnings and the errors still print. |
 
 `AWS_SECRET_MANAGER_CONFIG` holds:
@@ -195,6 +197,8 @@ The plugin reads four settings from `config.env`:
 | `pathToCredentials` | No | The file of the `credentials` strategy. See [Credentials file](#credentials-file). |
 | `kmsKeyId` | No | The KMS key that `updateSecret` sends with the new value. Needed for a secret of another AWS account. |
 
+- `false` counts as not set, as in 2.x: `AWS_SECRETS_LOCAL_DIR: false` turns the local copy off, and
+  `kmsKeyId: false` sends no KMS key.
 - A relative path, in `AWS_SECRETS_LOCAL_DIR` or `pathToCredentials`, starts from the folder that you
   pass to `getSecretFromAWS`: the folder of `cypress.config.js` in the quick start.
 - The old name `awsSecretsManagerConfig` still works. When both names are set,
@@ -359,14 +363,17 @@ cy.task('updateSecret', { apiKey: 'new-value' }, { log: false })
   log the response either: its ARN holds the AWS account ID.
 - The task merges the values into the stored secret, and returns the response of AWS. It adds a new
   key, or changes the value of a key that exists. The keys that you do not change keep their stored
-  text, numbers too.
+  text, numbers too. A key replaces the stored key as a whole: to change one key inside a stored
+  object, pass the whole object.
 - The updates of one secret run one at a time on one machine. Two machines that update the same secret
   at the same time can still lose one of the merges, such as two CI jobs.
 - With `AWS_SECRETS_LOCAL_DIR`, it also rewrites the local copy, so the next run does not load the old
   values.
 - The running Cypress session keeps the values that it loaded. The next run reads the new ones.
 - The task needs `require('cypress-aws-secrets-manager/tasks')(on, config)` in `setupNodeEvents`,
-  after `getSecretFromAWS`, as in the [quick start](#quick-start).
+  after `getSecretFromAWS`, as in the [quick start](#quick-start). In an ES module config, import
+  `cypress-aws-secrets-manager/tasks.js`, with the extension: Node, and TypeScript with
+  `"moduleResolution": "nodenext"`, need it, because the package has no `exports` map.
 - The task resolves its paths, such as the local copy folder and `pathToCredentials`, from the folder
   of the config file: the `__dirname` that the quick start passes to `getSecretFromAWS`. If you pass
   another folder to `getSecretFromAWS`, pass the same one to the task:
@@ -396,7 +403,8 @@ It helps when your AWS login does not last for the whole test session. An assume
 hour at most, and `cypress open` loads the configuration again at each restart.
 
 - The file is `<folder>/<secret name>.json`: `my-team/e2e` gives `.secrets/my-team/e2e.json`. A full
-  ARN gives the secret name with its random suffix, such as `my-secret-AbCdEf.json`.
+  ARN gives the file of its secret name, without the random suffix, so a load by ARN and a load by
+  name share one copy.
 - The file holds the secret in clear text, readable by your user only: mode `0600`, and `0700` for a
   folder that the plugin creates. A folder that exists keeps its mode.
 - The local copy wins over AWS. Delete the file to read AWS again. `updateSecret` rewrites it.
@@ -503,14 +511,21 @@ AWS SSO strategy: "multi"
 
 ⚠️  Incorrect plugin configuration!
 ERROR: All login attempts have been exhausted. Unable to log in using any supported credential strategy.
-profile: Profile my-sso-profile was not found.
-default: Profile default was not found.
-unset: Could not load credentials from any providers
+profile: CredentialsProviderError: Profile my-sso-profile was not found.
+default: CredentialsProviderError: Profile default was not found.
+unset: CredentialsProviderError: Could not load credentials from any providers
 credentials: The 'credentials' strategy needs the 'pathToCredentials' option
 ```
 
 Cypress then stops with `Uncaught error loading secrets: All login attempts have been exhausted...`.
-When one of the attempts finds an AWS SSO session that has ended, the error says so instead, as above.
+When no login works and one of the attempts finds an AWS SSO session that has ended, the error says so
+instead, as above.
+
+**A login works, but the secret does not come.** With `multi`, the error names the strategy whose login
+worked, the secret, the region and the AWS error: `ResourceNotFoundException` for a wrong name,
+`AccessDeniedException` for a role that cannot read the secret, or a network error such as `ENOTFOUND`
+for a region where Secrets Manager cannot be reached. When another attempt finds an AWS SSO session
+that has ended, the error also gives its login command.
 
 ## Security notes
 

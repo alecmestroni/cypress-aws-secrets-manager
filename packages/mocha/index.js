@@ -31,22 +31,20 @@ const names = (keys) => keys.map((key) => JSON.stringify(key)).join(', ')
 // An undefined value at the top changes nothing, as in AWS. So the process shows what AWS holds.
 const asStored = (values) => JSON.parse(JSON.stringify(Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))))
 
+// The core tells why each key stays out, so each warning gives the advice that can help: override places only
+// the keys that a variable of another value blocks.
+const ADVICE = {
+  unsafe: (list) => `that make programs run code: ${list}. getSecrets() still returns them. To put one in process.env, list it in allowUnsafeKeys.`,
+  set: (list) =>
+    `not put in process.env: ${list}. A variable of the same name holds another value. getSecrets() still returns them. Use override: true to replace those variables.`,
+  invalid: (list) => `not put in process.env: ${list}. Their name or value cannot go in process.env, or the name is reserved. getSecrets() still returns them.`
+}
 const publish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
-  const skipped = core.publishToEnv(secrets, { override, allowUnsafeKeys, source: coreOptions })
+  const skipped = { unsafe: [], set: [], invalid: [] }
+  core.publishToEnv(secrets, { override, allowUnsafeKeys, source: coreOptions, onSkip: (key, reason) => skipped[reason].push(key) })
   const log = coreOptions.logger ?? console
-  const unsafe = skipped.filter((key) => core.isUnsafeEnvName(key) && !allowUnsafeKeys?.includes(key))
-  const others = skipped.filter((key) => !unsafe.includes(key))
-  if (unsafe.length > 0) {
-    log.warn(
-      `${PACKAGE}: Skipped ${unsafe.length} secret key(s) that make programs run code: ${names(unsafe)}. ` +
-        'getSecrets() still returns them. To put one in process.env, list it in allowUnsafeKeys.'
-    )
-  }
-  if (others.length > 0) {
-    log.warn(
-      `${PACKAGE}: Skipped ${others.length} secret key(s) not put in process.env: ${names(others)}. ` +
-        'They already exist, or their name or value cannot go in process.env. Use override: true to replace existing ones.'
-    )
+  for (const [reason, keys] of Object.entries(skipped)) {
+    if (keys.length > 0) log.warn(`${PACKAGE}: Skipped ${keys.length} secret key(s) ${ADVICE[reason](names(keys))}`)
   }
 }
 

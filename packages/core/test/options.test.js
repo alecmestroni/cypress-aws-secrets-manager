@@ -239,7 +239,7 @@ describe('environment overrides', () => {
 describe('validation', () => {
   it('names a missing secretName and the three places to set it', async () => {
     await expect(resolveOptions({ region: 'r', baseDir: makeDir() }, { env: {} })).rejects.toThrow(
-      /"secretName" is missing.*aws-secrets\.config\.js.*aws-secrets\.config\.mjs.*loadSecrets\(\).*AWS_SECRETS_NAME/s
+      /"secretName" is missing.*aws-secrets\.config\.js.*aws-secrets\.config\.mjs.*the options passed in code.*AWS_SECRETS_NAME/s
     )
   })
 

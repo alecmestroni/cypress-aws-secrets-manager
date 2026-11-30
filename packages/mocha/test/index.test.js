@@ -479,3 +479,44 @@ it('the declared result of updateSecret() is the result of UpdateSecret', () => 
   expect(result.stdout + result.stderr).toBe('')
   expect(result.status).toBe(0)
 })
+
+describe('review of 1.0.2', () => {
+  const ARN = 'arn:aws:secretsmanager:eu-west-1:111111111111:secret:my-secret-AbCdEf'
+
+  it('an update by the full ARN refreshes the secret that loaded by name, and the reverse', async () => {
+    core.loadSecrets.mockResolvedValue({ PLAIN_ONE: 'old' })
+    core.updateSecret.mockResolvedValue({ VersionId: 'v2' })
+    await api.loadSecrets(opts())
+
+    await api.updateSecret({ PLAIN_ONE: 'by-arn' }, opts({ secretName: ARN }))
+    expect(process.env.PLAIN_ONE).toBe('by-arn')
+    expect(api.getSecrets().PLAIN_ONE).toBe('by-arn')
+
+    await api.updateSecret({ PLAIN_ONE: 'by-name' }, opts())
+    expect(process.env.PLAIN_ONE).toBe('by-name')
+  })
+
+  it('advises override: true only for the keys that a set variable blocks', async () => {
+    process.env.EXISTING = 'keep-me'
+    core.loadSecrets.mockResolvedValue({ EXISTING: 'x', 'BAD=NAME': 'y', AWS_SECRETS_JSON: 'z' })
+    await api.loadSecrets(opts())
+    const warnings = logger.warn.mock.calls.map(([line]) => line)
+
+    const set = warnings.find((line) => line.includes('"EXISTING"'))
+    expect(set).toContain('Use override: true')
+    expect(set).not.toContain('BAD=NAME')
+    const invalid = warnings.find((line) => line.includes('"BAD=NAME"'))
+    expect(invalid).toContain('"AWS_SECRETS_JSON"')
+    expect(invalid).not.toContain('override')
+  })
+
+  it('gives no override advice when override is set', async () => {
+    process.env.EXISTING = 'keep-me'
+    core.loadSecrets.mockResolvedValue({ EXISTING: 'x', 'BAD=NAME': 'y' })
+    await api.loadSecrets(opts({ override: true }))
+
+    expect(process.env.EXISTING).toBe('x')
+    expect(logger.warn.mock.calls.flat().join('\n')).toContain('"BAD=NAME"')
+    expect(logger.warn.mock.calls.flat().join('\n')).not.toContain('override')
+  })
+})

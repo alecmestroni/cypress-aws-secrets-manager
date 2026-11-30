@@ -3,6 +3,101 @@
 Each package has its own version number. An entry names each package that it releases, with its
 version.
 
+## aws-secrets-manager-core 1.0.3, mocha-aws-secrets-manager 1.0.3, playwright-aws-secrets-manager 1.0.3, cypress-aws-secrets-manager 3.0.3
+
+Fixes for the bugs that four new reviews of the published 1.0.2 and 3.0.2 found. Each bug was
+reproduced on the published version first, and each fix has a test that fails on 1.0.2.
+
+### aws-secrets-manager-core 1.0.3
+
+- `false` turns off a path, a name or `baseDir` again, as in 1.0.1: the option counts as not set.
+  1.0.2 stopped with `"localDir" must be a text, not a boolean`, so `localDir: ci && '.secrets'` and the
+  Cypress setting `--env AWS_SECRETS_LOCAL_DIR=false` broke. In `resolveOptions`, a `false` in code also
+  turns off the value of the configuration file. `localDir: true` still stops.
+- A `strategy` that is not a text, such as `true`, gets `Invalid strategy "true". Use one of: ...`, as in
+  1.0.1. 1.0.2 said `"strategy" must be a text, not a boolean`.
+- The types need neither the Node types nor the AWS SDK types. 1.0.2 took `UpdateSecretCommandOutput`
+  from the AWS SDK, whose types need `@types/node`: a project without them, the default of TypeScript 7,
+  failed with TS2307 and TS2591 unless it set `skipLibCheck`. The package now declares the type, and it
+  fits the AWS SDK type of the same name.
+- `updateSecret` knows the secret of its last write by the ARN. With 1.0.2, an update of a secret of the
+  same name and region in another AWS account, on the same machine and within a minute, waited 10
+  seconds and failed: `that is older than the update made on this machine`.
+- The name and the full ARN of a secret are one secret also for the local copy and for `hasSecretsFor`.
+  The local copy of a full ARN is the file of its name, without the random suffix: `my-team/e2e.json`,
+  not `my-team/e2e-AbCdEf.json`. So an update by ARN rewrites the copy that a load by name reads. After
+  the upgrade, the first load by ARN reads AWS once and writes the new file: delete the old one.
+- With `multi`, a login that works on a region where Secrets Manager cannot be reached, such as a region
+  with a typo, gives an error that says so, with the network error, such as `ENOTFOUND`. 1.0.2 said
+  "All login attempts have been exhausted".
+- With `multi`, a login that worked wins over an AWS SSO session of another attempt that has ended.
+  1.0.2 said that the session of `default` had ended, and hid the AWS error of the login that worked.
+  The error now also gives the login command of the ended session.
+- `updateSecret` stops before any AWS call on a `Map`, a `Set`, a `WeakMap`, a `WeakSet`, a `RegExp`, an
+  `Error` or a `Promise` in a value: JSON writes them as `{}`. 1.0.2 stored `{}` without a word.
+- A custom logger gets the progress lines on `info`, and the status line on `log`. 1.0.2 sent every line
+  to `log` when the logger had one: winston, whose `log` takes the level first, threw at each load. When
+  `log` throws, the status line now goes to `info`.
+- A `logger` without `info` (or `log`), `warn` and `error` functions stops before any AWS call:
+  `"logger" must be an object with info (or log), warn and error functions, such as console.` 1.0.2
+  threw a TypeError later.
+- The message for a missing option names the folders that the search read, and "the options passed in
+  code". 1.0.2 named "a parent folder" that the search did not read, and `loadSecrets()`, which the
+  wrappers call for you.
+- `publishToEnv` takes `onSkip(key, reason)`. It tells why each key stays out: `'invalid'`, `'unsafe'`
+  or `'set'`.
+- The types: `loadSync()` returns its options as `ResolvedOptions`, so `override` and
+  `allowUnsafeKeys` have their types. The comment of `logger` names stderr, the real default.
+- The SSO login script stops when the profile reaches another account than `ACCOUNT_ID_<ENV>`, before
+  or after the login, and names both accounts. 1.0.2 read a wrong account as an ended session, logged
+  in at each run, and ran the command with the wrong account. An answer of the AWS CLI that is not a
+  12-digit account ID still counts as an ended session: the script logs in, as before.
+- The assume-role login script:
+  - gives the command of the `credentials` method the `[default]` profile that it wrote. 1.0.2 left the
+    static AWS keys of the shell set, and the AWS SDK reads those first.
+  - says that the `export` method gives the keys to the command of that run only. 1.0.2 said "for the
+    current terminal session".
+  - prints no grep error and no red cross on the first run of the `credentials` method.
+  - stops with the version that it found and the install page when the AWS CLI is version 1. 1.0.2
+    said "Unable to install prerequisites."
+- Both login scripts keep their restart variable `AWS_AUTHENTICATE_BASH` out of your command, so a
+  nested copy that dash starts restarts with bash again.
+
+### mocha-aws-secrets-manager 1.0.3 and playwright-aws-secrets-manager 1.0.3
+
+- An update by the full ARN of the loaded secret refreshes `process.env` and `getSecrets()`. 1.0.2
+  refreshed them only after an update by the same name.
+- The skip warnings come one for each reason. Only the warning for a variable that holds another value
+  says to use `override: true`. 1.0.2 gave that advice also for names that `override` cannot place,
+  such as `AWS_SECRETS_JSON`, and also when `override` was already true.
+- Both depend on `aws-secrets-manager-core` ^1.0.3.
+
+### cypress-aws-secrets-manager 3.0.3
+
+- `--env AWS_SECRETS_LOCAL_DIR=false`, and `false` in `kmsKeyId`, `pathToCredentials` or `profile`,
+  count as not set again, as in 3.0.1, and as `AWS_SECRETS_LOCAL_DIR=false` did in 2.3.4. 3.0.2 stopped
+  the run with `"localDir" must be a text, not a boolean`.
+- `--env AWS_SECRETS_LOCAL_DIR=true` fails with `AWS_SECRETS_LOCAL_DIR must be a folder name, not true.`
+  The message names the setting, not the option of the core.
+- `--env AWS_SSO_STRATEGY=true` gets the documented `Invalid strategy "true". Use one of: ...` again.
+- The types need no `@types/node`.
+- The README says which `--env` values Cypress turns into another type, and how to import the tasks in
+  an ES module config.
+- It depends on `aws-secrets-manager-core` ^1.0.3, which brings the core fixes above.
+
+### Documentation
+
+- The READMEs show the `CredentialsProviderError:` prefix of the `multi` reasons, and the quoted key
+  names of the skip warnings.
+- The core README says that the merge of `updateSecret` replaces each top-level key as a whole, that
+  Node 20 writes unchanged numbers again, and which names share one local copy file.
+- MIGRATION.md says that the new config name wins when both are set: 2.3.4 did the other way.
+- Each README links this changelog.
+
+Known, and not changed in this release: on Node 20, which the packages do not support, `updateSecret`
+writes unchanged numbers again; the Playwright register prints a load error twice; the Cypress package
+has no `exports` map, so an ES module imports `cypress-aws-secrets-manager/tasks.js`.
+
 ## aws-secrets-manager-core 1.0.2, mocha-aws-secrets-manager 1.0.2, playwright-aws-secrets-manager 1.0.2, cypress-aws-secrets-manager 3.0.2
 
 Fixes for the bugs that four new reviews of the published 1.0.1 and 3.0.1 found. Each bug was

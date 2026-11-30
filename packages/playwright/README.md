@@ -41,6 +41,7 @@ The same secret also works with [Cypress](https://www.npmjs.com/package/cypress-
 - [Load the secret from your own code](#load-the-secret-from-your-own-code)
 - [What you see](#what-you-see)
 - [Security notes](#security-notes)
+- [Changes](#changes)
 
 ## How it works
 
@@ -161,7 +162,7 @@ variable that it inherited. It throws when nothing loaded the secret.
 | `localDir` | No | | The folder of the local copy. See [Work offline with a local copy](#work-offline-with-a-local-copy). |
 | `baseDir` | No | `process.cwd()` | Where the search for the configuration file starts. |
 | `silent` | No | `false` | Hides the progress lines. The status line, the warnings and the errors still print. |
-| `logger` | No | stderr | An object with `info`, `warn` and `error` that gets the progress and status lines. With the register, set it in the configuration file: the warnings about skipped keys still go to stderr. |
+| `logger` | No | stderr | An object with `info` (or `log`), `warn` and `error` functions, such as `console` or a winston or pino logger. The progress lines go to `info`, and the status line to `log` when it works. With the register, set it in the configuration file: the warnings about skipped keys still go to stderr. |
 | `override` | No | `false` | Replaces a variable that already holds another value. See [How the secret reaches process.env](#how-the-secret-reaches-processenv). |
 | `allowUnsafeKeys` | No | `[]` | The keys that make programs run code, to put in `process.env` all the same, such as `['NODE_OPTIONS']`. |
 
@@ -373,16 +374,16 @@ from `node:module`, or plain `require.resolve` if your TypeScript config compile
 - A `null` value stays out. It also removes a variable that still holds the value that the package
   published, as after an update that sets the key to `null`. A variable that you set yourself stays.
 - A variable that already holds another value is never overwritten, unless `override: true`. One
-  warning lists the skipped keys by name. It never prints a value.
+  warning lists these keys by name, and names `override: true`. It never prints a value.
 - A key that is not a valid variable name is skipped too: an empty name, or one with `=` or a NUL
   character. So are a value with a NUL character, which the system would cut, and the keys
-  `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE` in any case, which the package sets itself. The same
-  warning lists them by name.
+  `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE` in any case, which the package sets itself. Another
+  warning lists them by name: `override` cannot place them.
 - A key that makes programs run code is skipped, in any case: `NODE_OPTIONS`, `BASH_ENV`, `PATH`,
   `LD_PRELOAD`, `GIT_SSH_COMMAND`, every `NPM_CONFIG_*`, `BASH_FUNC_*`, `GIT_CONFIG*` and `DYLD_*`
   name, and the others that the core
   [lists](https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/core#put-the-secret-in-processenv).
-  A child process would run what its value says. A second warning lists these keys by name, and
+  A child process would run what its value says. A warning of its own lists these keys by name, and
   `getSecrets()` and the fixture still return them. To put one in `process.env` all the same, list it:
   `allowUnsafeKeys: ['NODE_OPTIONS']`.
 - The whole secret goes into one variable, `AWS_SECRETS_JSON`, so `getSecrets()` works in every worker
@@ -406,7 +407,8 @@ test('rotates the token', async () => {
 ```
 
 - It merges the values into the stored secret and returns the response of AWS. It adds a new key, or
-  changes the value of a key that exists.
+  changes the value of a key that exists. A key replaces the stored key as a whole: to change one key
+  inside a stored object, pass the whole object, such as `{ db: { ...getSecrets().db, host: 'new-host' } }`.
 - The options are optional: the package reads the configuration file and the environment variables, as
   the register does. The `secretName` and `region` that you pass win over `AWS_SECRETS_NAME` and
   `AWS_SECRETS_REGION`, so the update goes to the secret that the call names.
@@ -424,7 +426,8 @@ test('rotates the token', async () => {
   earlier is refreshed, also in a worker, where the runner set it.
 - The other workers keep the values that they started with. The next run reads the new values.
 - When the options name another secret than the loaded one, it updates that secret and its local copy
-  only: `process.env` and `getSecrets()` keep the loaded secret.
+  only: `process.env` and `getSecrets()` keep the loaded secret. The name and the full ARN of the
+  loaded secret name the same secret, so an update by ARN refreshes them too.
 
 ## Work offline with a local copy
 
@@ -445,7 +448,8 @@ It helps when your AWS login does not last for the whole test session, such as a
 limited to one hour, and to work offline.
 
 - The file is `<localDir>/<secret name>.json`: `my-team/e2e` gives `.secrets/my-team/e2e.json`. A full
-  ARN gives the secret name with its random suffix, such as `my-secret-AbCdEf.json`.
+  ARN gives the file of its secret name, without the random suffix, so a load by ARN and a load by
+  name share one copy.
 - The file holds the secret in clear text, readable by your user only: mode `0600`, and `0700` for a
   folder that the package creates. A folder that exists keeps its mode.
 - The local copy wins over AWS. Delete the file to read AWS again. `updateSecret` rewrites it.
@@ -540,8 +544,9 @@ The workers print nothing: they reuse the secret of the runner, and make no AWS 
 **Keys that stay out of `process.env`.** One warning for each kind, with the key names only:
 
 ```text
-playwright-aws-secrets-manager: Skipped 1 secret key(s) that make programs run code: NODE_OPTIONS. getSecrets() still returns them. To put one in process.env, list it in allowUnsafeKeys.
-playwright-aws-secrets-manager: Skipped 1 secret key(s) not put in process.env: BASE_URL. They already exist, or their name or value cannot go in process.env. Use override: true to replace existing ones.
+playwright-aws-secrets-manager: Skipped 1 secret key(s) that make programs run code: "NODE_OPTIONS". getSecrets() still returns them. To put one in process.env, list it in allowUnsafeKeys.
+playwright-aws-secrets-manager: Skipped 1 secret key(s) not put in process.env: "BASE_URL". A variable of the same name holds another value. getSecrets() still returns them. Use override: true to replace those variables.
+playwright-aws-secrets-manager: Skipped 1 secret key(s) not put in process.env: "AWS_SECRETS_JSON". Their name or value cannot go in process.env, or the name is reserved. getSecrets() still returns them.
 ```
 
 **The AWS SSO session has ended.** The run stops. The error gives the command to copy, then the details
@@ -558,11 +563,17 @@ ERROR: The AWS SSO session of profile "my-sso-profile" has ended. Log in again w
 ```text
 ⚠️  Incorrect plugin configuration!
 ERROR: All login attempts have been exhausted. Unable to log in using any supported credential strategy.
-profile: Profile my-sso-profile was not found.
-default: Profile default was not found.
-unset: Could not load credentials from any providers
+profile: CredentialsProviderError: Profile my-sso-profile was not found.
+default: CredentialsProviderError: Profile default was not found.
+unset: CredentialsProviderError: Could not load credentials from any providers
 credentials: The 'credentials' strategy needs the 'pathToCredentials' option
 ```
+
+**A login works, but the secret does not come.** With `multi`, the error names the strategy whose login
+worked, the secret, the region and the AWS error: `ResourceNotFoundException` for a wrong name,
+`AccessDeniedException` for a role that cannot read the secret, or a network error such as `ENOTFOUND`
+for a region where Secrets Manager cannot be reached. When another attempt finds an AWS SSO session
+that has ended, the error also gives its login command.
 
 ## Security notes
 
@@ -575,6 +586,11 @@ credentials: The 'credentials' strategy needs the 'pathToCredentials' option
 - The package skips the variable names that it knows run code, but other programs read other names.
   Who can write the secret can set a variable in every process that loads it: give that access only to
   people you trust.
+
+## Changes
+
+The [changelog](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/CHANGELOG.md)
+lists the changes of each version.
 
 ## License
 

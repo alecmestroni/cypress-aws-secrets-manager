@@ -1,4 +1,5 @@
 const { isPlainObject } = require('./validate')
+const { secretKeyOf } = require('./secret-key')
 
 const JSON_VARIABLE = 'AWS_SECRETS_JSON'
 // Names the secret in AWS_SECRETS_JSON, so a child process reuses it only for the same secret.
@@ -45,10 +46,10 @@ const toEnvValue = (value) => {
   return undefined
 }
 
-// A secret name is unique in its region only. Undefined when either is missing.
+// The region and the name, also of a full ARN. Undefined when either is missing.
 const sourceId = (source) => {
   const { secretName, region } = source ?? {}
-  return typeof secretName === 'string' && typeof region === 'string' ? JSON.stringify([region, secretName]) : undefined
+  return typeof secretName === 'string' && typeof region === 'string' ? JSON.stringify(secretKeyOf({ secretName, region })) : undefined
 }
 
 const parsesToObject = (raw) => {
@@ -80,8 +81,8 @@ const lastPublished = (env) => {
 
 // A variable that still holds the value published last is ours, so a refresh may replace it.
 // A variable that already holds the same text is no conflict. Returns the skipped key names, never a value.
-// An unsafe name goes in only when allowUnsafeKeys lists it, and override never lets it in.
-function publishToEnv(secrets, { override = false, env = process.env, source, allowUnsafeKeys } = {}) {
+// An unsafe name goes in only when allowUnsafeKeys lists it. onSkip(key, reason) tells why a key stays out.
+function publishToEnv(secrets, { override = false, env = process.env, source, allowUnsafeKeys, onSkip } = {}) {
   if (!isPlainObject(secrets)) throw new Error('The secrets must be an object of key/value pairs.')
   const allowed = checkAllowList(allowUnsafeKeys)
   const previous = lastPublished(env)
@@ -98,10 +99,13 @@ function publishToEnv(secrets, { override = false, env = process.env, source, al
       continue
     }
     const blocked = isUnsafeEnvName(key) && !allowed.has(key)
-    // The OS cuts a value at a NUL character, so such a value is skipped, never cut.
+    // The OS cuts a value at a NUL character, so such a value is skipped, never cut. Only 'set' yields to override.
     const invalid = !isValidName(key) || isReservedName(key) || value.includes('\0')
-    if (invalid || blocked || (current !== undefined && current !== value && !ours && !override)) {
+    const set = current !== undefined && current !== value && !ours && !override
+    const reason = (invalid && 'invalid') || (blocked && 'unsafe') || (set && 'set')
+    if (reason) {
       skipped.push(key)
+      onSkip?.(key, reason)
       continue
     }
     env[key] = value

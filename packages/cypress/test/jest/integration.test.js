@@ -145,3 +145,40 @@ describe('the output streams, as in 2.x', () => {
     expect(sm.calls()).toHaveLength(0)
   })
 })
+
+// Cypress turns --env X=false into false, and --env X=true into true. 2.3.4 and 3.0.1 read false as "not set".
+describe('settings that Cypress turns into booleans', () => {
+  it('AWS_SECRETS_LOCAL_DIR=false loads the secret, and writes no local copy', async () => {
+    sm.on(GetSecretValueCommand).resolves({ SecretString: '{"API_KEY":"k"}' })
+
+    const env = await getSecretFromAWS({ AWS_SSO_STRATEGY: 'unset', AWS_SECRETS_LOCAL_DIR: false, AWS_SECRET_MANAGER_CONFIG: config }, tmp)
+
+    expect(env.API_KEY).toBe('k')
+    expect(fs.readdirSync(tmp)).toEqual([])
+  })
+
+  it('false in kmsKeyId and pathToCredentials counts as not set, for the load and the update', async () => {
+    sm.on(GetSecretValueCommand).resolves({ SecretString: '{"API_KEY":"k"}', VersionId: 'v1' })
+    sm.on(UpdateSecretCommand).resolves({ VersionId: 'v1' })
+    const env = { AWS_SSO_STRATEGY: 'unset', AWS_SECRET_MANAGER_CONFIG: { ...config, secretName: `team/false-${process.pid}`, kmsKeyId: false, pathToCredentials: false } }
+
+    await expect(getSecretFromAWS(env, tmp)).resolves.toMatchObject({ API_KEY: 'k' })
+    await updateSecret(env, { API_KEY: 'k2' }, tmp)
+
+    expect(sm.commandCalls(UpdateSecretCommand)[0].args[0].input).not.toHaveProperty('KmsKeyId')
+  })
+
+  it('AWS_SECRETS_LOCAL_DIR=true names the setting, before any AWS call', async () => {
+    const err = await getSecretFromAWS({ AWS_SSO_STRATEGY: 'unset', AWS_SECRETS_LOCAL_DIR: true, AWS_SECRET_MANAGER_CONFIG: config }, tmp).catch((e) => e)
+
+    expect(err.message).toContain('AWS_SECRETS_LOCAL_DIR must be a folder name, not true.')
+    expect(sm.calls()).toHaveLength(0)
+  })
+
+  it('AWS_SSO_STRATEGY=true gets the documented Invalid strategy message', async () => {
+    const err = await getSecretFromAWS({ AWS_SSO_STRATEGY: true, AWS_SECRET_MANAGER_CONFIG: config }, tmp).catch((e) => e)
+
+    expect(err.message).toContain('Invalid strategy "true". Use one of: profile, default, unset, credentials, multi.')
+    expect(sm.calls()).toHaveLength(0)
+  })
+})

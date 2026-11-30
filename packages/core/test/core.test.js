@@ -157,15 +157,16 @@ describe('logger', () => {
     expect(logger.error.mock.calls.flat().join('\n')).toContain('boom')
   })
 
-  it('createLogger prefers log over info when the target has both', () => {
+  // index.d.ts: log is "Used for the status lines when present. Otherwise info prints them."
+  it('createLogger sends the status lines to log and the progress lines to info, when the target has both', () => {
     const target = { log: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }
     const log = core.createLogger({ logger: target })
 
     log.log('status')
     log.info('progress')
 
-    expect(target.log.mock.calls).toEqual([['status'], ['progress']])
-    expect(target.info).not.toHaveBeenCalled()
+    expect(target.log.mock.calls).toEqual([['status']])
+    expect(target.info.mock.calls).toEqual([['progress']])
   })
 })
 
