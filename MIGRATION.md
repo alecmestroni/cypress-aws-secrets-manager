@@ -131,3 +131,25 @@ all. These ones can change what you see:
 - **The local copy** is owner-only: the file gets mode 0600, and a folder that the plugin creates gets
   0700. A secret name cannot place it outside `AWS_SECRETS_LOCAL_DIR`. A copy that 2.x wrote becomes
   owner-only at its next read.
+
+# Coming from 1.x
+
+Version 2.0.0 changed two things. Make these changes first, then follow the steps above.
+
+**The configuration moved into `env`.** Put `AWS_SECRET_MANAGER_CONFIG` in `config.env`, not directly
+in `config`. The old name `awsSecretsManagerConfig` still works.
+
+**The import changed.** In `setupNodeEvents`, import the function by name, and assign its result to
+`config.env`:
+
+```js
+const { getSecretFromAWS } = require('cypress-aws-secrets-manager')
+config.env = await getSecretFromAWS(config.env, __dirname)
+```
+
+The 1.x form no longer works:
+
+```js
+const getSecretFromAWS = require('cypress-aws-secrets-manager')
+await getSecretFromAWS(on, config, __dirname)
+```

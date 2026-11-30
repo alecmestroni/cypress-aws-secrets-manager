@@ -32,6 +32,9 @@ packages. [MIGRATION.md](MIGRATION.md) tells a 2.x user of the Cypress plugin wh
 - [`playwright-aws-secrets-manager`](packages/playwright/README.md): one import at the top of
   `playwright.config` loads the secret before the rest of the config runs. A `globalSetup` is the
   other way, and a worker-scoped `secrets` fixture hands the secret to the tests.
+- Every package has a complete README of its own: the setup, the options, the login, the local copy,
+  CI, the output and the errors. The core README also documents its direct use and every export. The
+  1.x notes moved from the Cypress README to [MIGRATION.md](MIGRATION.md#coming-from-1x).
 
 ### Breaking changes for 2.x users
 
