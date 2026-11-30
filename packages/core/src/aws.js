@@ -7,8 +7,9 @@ const path = require('path')
 const fs = require('fs')
 const { createLogger, separator } = require('./logger')
 const { createFilePath, getLocalSecrets, writeSecretsToFile } = require('./local-copy')
-const { checkOnMandatoryKeys, isPlainObject, throwException, validateOptions, reasonOf } = require('./validate')
+const { REPORTED, checkOnMandatoryKeys, isPlainObject, throwException, validateOptions, reasonOf, stripBom } = require('./validate')
 const { loadModule } = require('./load-module')
+const { withSecretLock } = require('./lock')
 
 // The order 'multi' tries; 'multi' itself is not a client strategy.
 const MULTI_STRATEGIES = ['profile', 'default', 'unset', 'credentials']
@@ -16,6 +17,16 @@ const MULTI_STRATEGIES = ['profile', 'default', 'unset', 'credentials']
 const MANDATORY_CREDENTIALS = ['accessKeyId', 'secretAccessKey']
 
 const mask = (object) => Object.fromEntries(Object.keys(object).map((key) => [key, '*'.repeat(5)]))
+
+// Keeps the stored text of each number for the text written back: a JavaScript number turns 1.0 into 1
+// and drops the last digits of a large integer, so a key that nobody changed would change.
+const parseExact = (text) =>
+  typeof JSON.rawJSON === 'function'
+    ? JSON.parse(text, (key, value, context) => (typeof value === 'number' && context?.source !== undefined ? JSON.rawJSON(context.source) : value))
+    : JSON.parse(text)
+
+// An undefined value changes nothing: JSON.stringify would drop the key, and delete it from the secret.
+const definedValues = (values) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
 
 // The AWS SDK ends each error that needs a new SSO login with this advice.
 const SSO_LOGIN_ADVICE = 'aws sso login'
@@ -53,12 +64,12 @@ async function loadSecrets(options) {
     log.info(separator)
   }
 
-  const { secrets } = await resolveSecret(options, log)
+  const { secrets, secretString } = await resolveSecret(options, log)
   logSecrets(log, secrets, secretName)
 
   if (localDir) {
     const jsonFilePath = resolveFrom(options, createFilePath(localDir, secretName))
-    writeSecretsToFile(jsonFilePath, secrets)
+    writeSecretsToFile(jsonFilePath, parseExact(secretString))
     log.info(`\n√ Secrets saved locally in: "${jsonFilePath}"`)
   }
   return secrets
@@ -74,25 +85,28 @@ async function updateSecret(options, values) {
   log.info('Updating secret value for secretName: ' + chalk.cyan(secretName) + (kmsKeyId ? ' with kmsKeyId: ' + chalk.cyan(kmsKeyId) : ''))
 
   try {
-    const { client, secrets: existingSecrets } = await resolveSecret(options, log)
-    const updatedSecrets = { ...existingSecrets, ...values }
-    const response = await client.send(
-      new UpdateSecretCommand({
-        SecretId: secretName,
-        SecretString: JSON.stringify(updatedSecrets),
-        ...(kmsKeyId && { KmsKeyId: kmsKeyId })
-      })
-    )
-    // The local copy wins over AWS on the next run, so a stale one would undo the update.
-    if (localDir) {
-      const jsonFilePath = resolveFrom(options, createFilePath(localDir, secretName))
-      writeSecretsToFile(jsonFilePath, updatedSecrets)
-      log.info(`√ Local copy updated in: "${jsonFilePath}"`)
-    }
-    log.log(chalk.green('\n√ ') + 'Secret updated successfully: ' + chalk.cyan(secretName))
-    return response
+    return await withSecretLock(options, async () => {
+      const { client, secretString } = await resolveSecret(options, log)
+      const updatedSecrets = { ...parseExact(secretString), ...definedValues(values) }
+      const response = await client.send(
+        new UpdateSecretCommand({
+          SecretId: secretName,
+          SecretString: JSON.stringify(updatedSecrets),
+          ...(kmsKeyId && { KmsKeyId: kmsKeyId })
+        })
+      )
+      // The local copy wins over AWS on the next run, so a stale one would undo the update.
+      if (localDir) {
+        const jsonFilePath = resolveFrom(options, createFilePath(localDir, secretName))
+        writeSecretsToFile(jsonFilePath, updatedSecrets)
+        log.info(`√ Local copy updated in: "${jsonFilePath}"`)
+      }
+      log.log(chalk.green('\n√ ') + 'Secret updated successfully: ' + chalk.cyan(secretName))
+      return response
+    })
   } catch (err) {
-    log.error('⚠️  Error updating secret: ' + err.message)
+    // A load error printed its block already.
+    if (!err?.[REPORTED]) log.error('⚠️  Error updating secret: ' + err.message)
     throw err
   }
 }
@@ -127,7 +141,7 @@ async function tryMultiStrategy(options, log) {
       continue
     }
     // Outside the try: a secret that does not parse is not a login failure to retry.
-    return { client, secrets: parseSecret(response, options.secretName) }
+    return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString }
   }
   const reasons = 'All login attempts have been exhausted. Unable to log in using any supported credential strategy.\n' + failures.join('\n')
   if (ended) throwSessionEnded(log, ended.profile, reasons)
@@ -144,7 +158,7 @@ async function getSecretsFromAws(options, strategy, log) {
     if (ssoSessionEnded(err)) throwSessionEnded(log, profileOf(options, strategy), reasonOf(err))
     throwException(log, err)
   }
-  return { client, secrets: parseSecret(response, options.secretName) }
+  return { client, secrets: parseSecret(response, options.secretName), secretString: response.SecretString }
 }
 
 async function fetchSecret(client, secretName, log) {
@@ -250,7 +264,7 @@ async function readCredentialsFile(filePath) {
   }
   let credentials
   try {
-    credentials = JSON.parse(fs.readFileSync(found, 'utf8'))
+    credentials = JSON.parse(stripBom(fs.readFileSync(found, 'utf8')))
   } catch {
     throw new Error(`The credentials file "${found}" is not valid JSON`)
   }

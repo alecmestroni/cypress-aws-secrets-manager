@@ -154,7 +154,8 @@ EOF
   out="$(cd "$dir" && HOME="$work/home" PATH="$bin:$PATH" "${E2E_LOGIN_SHELL:-bash}" aws_authenticate_assume.sh test 'printenv AWS_ACCESS_KEY_ID' 2>&1 </dev/null)" ||
     { echo "$out" >&2; echo "the assume-role template failed" >&2; return 1; }
   grep -qx 'ASIAE2EFAKE' <<<"$out" || { echo "$out" | cat -v >&2; echo "the command did not get the assumed credentials" >&2; return 1; }
-  grep -qx 'aws sts assume-role --role-arn arn:aws:iam::111111111111:role/e2e-role --role-session-name XXX-e2e' "$calls" ||
+  # --profile, as the session check: the AWS CLI prefers keys that the shell exports to AWS_PROFILE.
+  grep -qx 'aws sts assume-role --profile e2e-assume --role-arn arn:aws:iam::111111111111:role/e2e-role --role-session-name XXX-e2e' "$calls" ||
     { cat -v "$calls" >&2; echo "the stub aws did not get the assume-role call" >&2; return 1; }
   echo "  assume-role template ok (${E2E_LOGIN_SHELL:-bash}): found aws_assume_role.sh in the installed core, read CRLF lines, the command got the credentials"
 }

@@ -628,7 +628,8 @@ aws_account_id = $(echo "$AWS_STS_OUTPUT" | jq_value '.AssumedRoleUser.Arn | spl
 # Function to assume an AWS role and save the credentials
 function assume_role_and_save_credentials {
     # Assume the AWS role and save the output. Each value is one argument, whatever it holds.
-    if ! AWS_STS_OUTPUT=$(AWS_PROFILE="$AWS_PROFILE" aws sts assume-role --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}" --role-session-name "$SESSION_USER"); then
+    # --profile, as the session check uses: the AWS CLI prefers keys that the shell exports to AWS_PROFILE.
+    if ! AWS_STS_OUTPUT=$(aws sts assume-role --profile "$AWS_PROFILE" --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}" --role-session-name "$SESSION_USER"); then
         return 1
     fi
     log_info "Updating credentials from assumed role..."

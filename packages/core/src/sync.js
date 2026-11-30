@@ -22,7 +22,7 @@ function loadSync(options = {}) {
   if (!isPlainObject(options)) throw new Error('The options must be an object')
   if (options.logger !== undefined) {
     throw new Error(
-      'loadSync() cannot take a logger, because the secret loads in a child process. ' +
+      'The synchronous load cannot take a logger, because the secret loads in a child process. ' +
         'Set the logger in aws-secrets.config.js, or use loadSecrets().'
     )
   }

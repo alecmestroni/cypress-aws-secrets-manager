@@ -7,6 +7,13 @@ const REQUIRED_OPTIONS = ['secretName', 'region']
 
 const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+// Windows editors can start a UTF-8 file with a byte order mark. require() drops it; JSON.parse fails on it.
+const stripBom = (text) => (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text)
+
+// Set on an error whose block this file printed already, so a caller does not print it again.
+// A registered symbol: the wrappers read it with the same Symbol.for() key.
+const REPORTED = Symbol.for('aws-secrets-manager-core.reported')
+
 // AWS errors keep their name, because it says what failed. A plain Error does not need it.
 const reasonOf = (problem) => {
   if (!(problem instanceof Error)) return String(problem)
@@ -14,6 +21,7 @@ const reasonOf = (problem) => {
 }
 
 function throwException(log, problem, title = 'Incorrect plugin configuration!') {
+  if (problem?.[REPORTED]) throw problem
   let message = reasonOf(problem)
   if (problem?.name === 'ExpiredTokenException') {
     message += " or maybe the environment not configured correctly to use the 'unset' strategy"
@@ -21,7 +29,7 @@ function throwException(log, problem, title = 'Incorrect plugin configuration!')
   log.error(`\n⚠️  ${title}`)
   log.error('ERROR: ' + message)
   log.log(separator)
-  throw new Error(message)
+  throw Object.defineProperty(new Error(message), REPORTED, { value: true })
 }
 
 // Prints key names only: the object can hold credentials.
@@ -45,4 +53,4 @@ function validateOptions(options) {
   }
 }
 
-module.exports = { STRATEGIES, isPlainObject, checkOnMandatoryKeys, validateOptions, throwException, reasonOf }
+module.exports = { STRATEGIES, REPORTED, isPlainObject, stripBom, checkOnMandatoryKeys, validateOptions, throwException, reasonOf }

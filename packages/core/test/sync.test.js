@@ -138,7 +138,7 @@ module.exports = { secretName: 'team/app', region: 'eu-west-2', localDir: '.secr
   })
 
   it('refuses a logger, because a function cannot reach the child', () => {
-    expect(() => loadSync({ logger: console })).toThrow('loadSync() cannot take a logger')
+    expect(() => loadSync({ logger: console })).toThrow('The synchronous load cannot take a logger')
   })
 
   it('refuses options that are not an object', () => {

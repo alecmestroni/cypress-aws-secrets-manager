@@ -1,6 +1,7 @@
+const crypto = require('crypto')
 const fs = require('fs')
 const path = require('path')
-const { isPlainObject } = require('./validate')
+const { isPlainObject, stripBom } = require('./validate')
 
 const ARN_REGEX = /^arn:aws[\w-]*:secretsmanager:[^:]+:[^:]+:secret:(.+)$/
 
@@ -23,7 +24,17 @@ const writeSecretsToFile = (jsonFilePath, secrets) => {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
   }
   if (fs.existsSync(jsonFilePath)) fs.chmodSync(jsonFilePath, 0o600)
-  fs.writeFileSync(jsonFilePath, JSON.stringify(secrets, null, 1), { mode: 0o600 })
+  const text = JSON.stringify(secrets, null, 1)
+  // A new file, then a rename: a process that reads the copy meanwhile gets the old file or the new one.
+  const temp = path.join(directory, `.${path.basename(jsonFilePath)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`)
+  try {
+    fs.writeFileSync(temp, text, { mode: 0o600 })
+    fs.renameSync(temp, jsonFilePath)
+  } catch {
+    // Windows refuses the rename while another process has the file open: write in place, as before.
+    fs.rmSync(temp, { force: true })
+    fs.writeFileSync(jsonFilePath, text, { mode: 0o600 })
+  }
   fs.chmodSync(jsonFilePath, 0o600)
 }
 
@@ -47,7 +58,7 @@ const getLocalSecrets = (jsonFilePath) => {
   }
   let secrets
   try {
-    secrets = JSON.parse(jsonData)
+    secrets = JSON.parse(stripBom(jsonData))
   } catch {
     throw new Error(`The local copy "${jsonFilePath}" is not valid JSON`)
   }

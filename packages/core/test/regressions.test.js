@@ -465,16 +465,19 @@ describe('a local copy that an older version wrote', () => {
     fs.chmodSync(file, 0o644)
     sm.on(GetSecretValueCommand).resolves({ SecretString: '{"a":"b"}' })
     sm.on(UpdateSecretCommand).resolves({ Name: 'team/app' })
-    const modeAtWrite = []
-    const { writeFileSync } = fs
-    jest.spyOn(fs, 'writeFileSync').mockImplementation((target, ...rest) => {
-      if (target === file) modeAtWrite.push(fs.statSync(file).mode & 0o777)
-      return writeFileSync(target, ...rest)
+    // The new values go into a new file, which then replaces the copy: its mode counts when it takes the place.
+    const modeAtSwap = []
+    const { renameSync } = fs
+    jest.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === file) modeAtSwap.push(fs.statSync(from).mode & 0o777)
+      return renameSync(from, to)
     })
 
     await core.updateSecret({ ...config, strategy: 'unset', localDir: 'aws-secrets', baseDir: tmp }, { c: 'd' })
 
-    expect(modeAtWrite).toEqual([0o600])
+    expect(modeAtSwap).toEqual([0o600])
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
+    expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toEqual({ a: 'b', c: 'd' })
   })
 
   itPosix('becomes readable by its owner only when it is read, and AWS is not called', async () => {
