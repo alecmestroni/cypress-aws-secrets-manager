@@ -23,7 +23,8 @@ const ENV_NAMES = [
   'AWS_SECRETS_LOCAL_DIR',
   'ENV_LOG_MODE',
   'AWS_SECRETS_JSON',
-  'AWS_SECRETS_SOURCE'
+  'AWS_SECRETS_SOURCE',
+  'AWS_SECRETS_SKIPPED'
 ]
 
 const clearEnv = (extra = []) => {

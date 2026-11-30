@@ -37,6 +37,7 @@ describe('public API', () => {
         'checkOnMandatoryKeys',
         'createLogger',
         'SOURCE_VARIABLE',
+        'SKIPPED_VARIABLE',
         'hasSecrets',
         'hasSecretsFor',
         'isPlainObject',

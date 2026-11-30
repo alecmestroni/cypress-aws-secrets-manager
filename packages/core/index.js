@@ -1,7 +1,7 @@
 const { createLogger, separator } = require('./src/logger')
 const { STRATEGIES, checkOnMandatoryKeys, isPlainObject } = require('./src/validate')
 const { resolveOptions, CONFIG_FILES, ENV_OPTIONS } = require('./src/options')
-const { publishToEnv, readSecrets, hasSecrets, hasSecretsFor, resetEnvState, isUnsafeEnvName, JSON_VARIABLE, SOURCE_VARIABLE } = require('./src/env')
+const { publishToEnv, readSecrets, hasSecrets, hasSecretsFor, resetEnvState, isUnsafeEnvName, JSON_VARIABLE, SOURCE_VARIABLE, SKIPPED_VARIABLE } = require('./src/env')
 const { loadSync } = require('./src/sync')
 
 // The AWS SDK loads on the first call: a test worker that only reads the environment never loads it.
@@ -33,6 +33,7 @@ module.exports = {
   STRATEGIES,
   JSON_VARIABLE,
   SOURCE_VARIABLE,
+  SKIPPED_VARIABLE,
   CONFIG_FILES,
   ENV_OPTIONS
 }

@@ -96,6 +96,9 @@ export const JSON_VARIABLE: 'AWS_SECRETS_JSON'
 /** The variable that names the secret in AWS_SECRETS_JSON: its region, its name and the ARN that AWS gave, never a value. */
 export const SOURCE_VARIABLE: 'AWS_SECRETS_SOURCE'
 
+/** The variable that names the keys that the last publish skipped and that override or allowUnsafeKeys can let in, never a value. */
+export const SKIPPED_VARIABLE: 'AWS_SECRETS_SKIPPED'
+
 export interface ResolveEnvironment {
   /** Default process.env. */
   env?: Record<string, string | undefined>
@@ -138,6 +141,11 @@ export interface PublishOptions extends ResolveEnvironment {
   source?: Pick<CoreOptions, 'secretName' | 'region'> | undefined
   /** Unsafe key names to put in the environment all the same, such as ['NODE_OPTIONS']. See isUnsafeEnvName. */
   allowUnsafeKeys?: readonly string[] | undefined
+  /**
+   * For a reuse: try again only the keys that the last publish skipped, as AWS_SECRETS_SKIPPED names them. Every
+   * other key keeps the value that the process gave it since the load. Default false.
+   */
+  onlySkipped?: boolean | undefined
 }
 
 /**
@@ -146,6 +154,7 @@ export interface PublishOptions extends ResolveEnvironment {
  * A variable that still holds the value published last, also by a parent process, is refreshed.
  * Returns the names of the skipped keys: invalid names, unsafe names that allowUnsafeKeys does not list,
  * and variables that someone else set to another value. A skipped key stays in AWS_SECRETS_JSON.
+ * AWS_SECRETS_SKIPPED names the skipped keys that override or allowUnsafeKeys can let in.
  */
 export function publishToEnv(secrets: object, options?: PublishOptions): string[]
 

@@ -54,12 +54,12 @@ const publish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
 }
 
 // A reused secret is in the environment already, but this call can ask for more: override, or more unsafe keys.
-// So it places the keys again with its own options, with no warning: the first load gave them. The source stays,
-// so the processes that this one starts still reuse the secret.
+// It tries again only the keys that the first load skipped, with no warning, so a change made after the load
+// stays. The source stays, so the processes that this one starts still reuse the secret.
 const republish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
   if (!override && !allowUnsafeKeys?.length) return
   const source = process.env[core.SOURCE_VARIABLE]
-  core.publishToEnv(secrets, { override, allowUnsafeKeys, source: coreOptions })
+  core.publishToEnv(secrets, { override, allowUnsafeKeys, source: coreOptions, onlySkipped: true })
   if (source === undefined) delete process.env[core.SOURCE_VARIABLE]
   else process.env[core.SOURCE_VARIABLE] = source
 }

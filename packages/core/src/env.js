@@ -4,6 +4,9 @@ const { parseArn, referenceOf, resolvedArnOf, sameSecret, resetResolved } = requ
 const JSON_VARIABLE = 'AWS_SECRETS_JSON'
 // Names the secret in AWS_SECRETS_JSON, so a child process reuses it only for the same secret.
 const SOURCE_VARIABLE = 'AWS_SECRETS_SOURCE'
+// The keys that the last publish skipped and that override or allowUnsafeKeys can let in. A reuse tries only
+// these again, so it never undoes a change that the process made after the load.
+const SKIPPED_VARIABLE = 'AWS_SECRETS_SKIPPED'
 
 let memory
 
@@ -11,7 +14,7 @@ let memory
 const isValidName = (key) => key !== '' && !key.includes('=') && !key.includes('\0')
 // This file sets these names itself, so a secret key of the same name would be lost without a word.
 // Windows reads names in any case.
-const isReservedName = (key) => [JSON_VARIABLE, SOURCE_VARIABLE].includes(key.toUpperCase())
+const isReservedName = (key) => [JSON_VARIABLE, SOURCE_VARIABLE, SKIPPED_VARIABLE].includes(key.toUpperCase())
 
 // Names that make Node, npm, bash and sh, git or the system loader of a child process run code that the value
 // names or holds. Who can write the secret must not run code on every machine that loads it. Other programs read
@@ -102,18 +105,33 @@ const lastPublished = (env) => {
   return parsesToObject(env[JSON_VARIABLE]) ? JSON.parse(env[JSON_VARIABLE]) : undefined
 }
 
+// The key names in the variable of the last publish. An empty list for any other text.
+const skippedBefore = (env) => {
+  try {
+    const parsed = JSON.parse(env[SKIPPED_VARIABLE] ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((key) => typeof key === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 // A variable that still holds the value published last is ours, so a refresh may replace it.
 // A variable that already holds the same text is no conflict. Returns the skipped key names, never a value.
 // An unsafe name goes in only when allowUnsafeKeys lists it. onSkip(key, reason) tells why a key stays out.
-function publishToEnv(secrets, { override = false, env = process.env, source, allowUnsafeKeys, onSkip } = {}) {
+function publishToEnv(secrets, { override = false, env = process.env, source, allowUnsafeKeys, onSkip, onlySkipped = false } = {}) {
   if (!isPlainObject(secrets)) throw new Error('The secrets must be an object of key/value pairs.')
   const allowed = checkAllowList(allowUnsafeKeys)
   // Checked before the first variable changes, so a wrong option leaves the environment as it was.
   // null is no callback, as in 1.0.3.
   if (onSkip != null && typeof onSkip !== 'function') throw new Error('onSkip must be a function, such as (key, reason) => {}.')
   const previous = lastPublished(env)
+  // A reuse tries again only the keys that the last publish skipped. It leaves the others as the process has them.
+  const retry = onlySkipped === true ? new Set(skippedBefore(env)) : undefined
   const skipped = []
+  // The keys that another override or allowUnsafeKeys can let in. No option lets in an invalid key.
+  const waiting = []
   for (const [key, raw] of Object.entries(secrets)) {
+    if (retry && !retry.has(key)) continue
     const value = toEnvValue(raw)
     // Own names only: process.env inherits toString and constructor, which no variable holds.
     const current = Object.hasOwn(env, key) ? env[key] : undefined
@@ -131,12 +149,15 @@ function publishToEnv(secrets, { override = false, env = process.env, source, al
     const reason = (invalid && 'invalid') || (blocked && 'unsafe') || (set && 'set')
     if (reason) {
       skipped.push(key)
+      if (reason !== 'invalid') waiting.push(key)
       onSkip?.(key, reason)
       continue
     }
     env[key] = value
   }
   env[JSON_VARIABLE] = JSON.stringify(secrets)
+  if (waiting.length) env[SKIPPED_VARIABLE] = JSON.stringify(waiting)
+  else delete env[SKIPPED_VARIABLE]
   // Without a source, a child process cannot know which secret the variable holds, so it reuses nothing.
   const id = sourceId(source)
   if (id) env[SOURCE_VARIABLE] = id
@@ -183,5 +204,6 @@ module.exports = {
   toEnvValue,
   isUnsafeEnvName,
   JSON_VARIABLE,
-  SOURCE_VARIABLE
+  SOURCE_VARIABLE,
+  SKIPPED_VARIABLE
 }

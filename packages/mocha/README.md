@@ -377,8 +377,8 @@ the secret in the same way.
   warning lists these keys by name, and names `override: true`. It never prints a value.
 - A key that is not a valid variable name is skipped too: an empty name, or one with `=` or a NUL
   character. So are a value with a NUL character, which the system would cut, and the keys
-  `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE` in any case, which the package sets itself. Another
-  warning lists them by name: `override` cannot place them.
+  `AWS_SECRETS_JSON`, `AWS_SECRETS_SOURCE` and `AWS_SECRETS_SKIPPED` in any case, which the package
+  sets itself. Another warning lists them by name: `override` cannot place them.
 - A key that makes programs run code is skipped, in any case: `NODE_OPTIONS`, `BASH_ENV`, `PATH`,
   `LD_PRELOAD`, `GIT_SSH_COMMAND`, every `NPM_CONFIG_*`, `BASH_FUNC_*`, `GIT_CONFIG*` and `DYLD_*`
   name, and the others that the core
@@ -388,7 +388,8 @@ the secret in the same way.
   `allowUnsafeKeys: ['NODE_OPTIONS']`.
 - The whole secret goes into one variable, `AWS_SECRETS_JSON`, and its region and name into
   `AWS_SECRETS_SOURCE`. Child processes inherit both. AWS limits a secret to 64 KB, and one variable
-  holds 128 KB on Linux, so the workers of `--parallel` start with any secret.
+  holds 128 KB on Linux, so the workers of `--parallel` start with any secret. `AWS_SECRETS_SKIPPED`
+  names the skipped keys that `override` or `allowUnsafeKeys` can place, never a value.
 - One run loads one secret. A second secret overwrites `AWS_SECRETS_JSON`, so `getSecrets()` returns
   the last one only, and every worker reads both secrets from AWS again. Put the keys in one secret.
 
@@ -489,8 +490,10 @@ module.exports = {
 - `loadSecretsSync(options)` loads the secret in a child process and waits for it. It reuses the secret
   that this process or a parent process loaded for the same name and region, or the same full ARN, so a
   second call makes no AWS call. A reuse still applies the `override` and `allowUnsafeKeys` of its own
-  call: it places the keys again, with no second warning. It cannot take a `logger`, because a function
-  cannot reach the child process: set the logger in the configuration file.
+  call to the keys that the first load skipped: it places the ones that they let in, with no second
+  warning. It leaves every other key as the process has it, so a value that a `mochaGlobalSetup` gives
+  after the load reaches the workers. It cannot take a `logger`, because a function cannot reach the
+  child process: set the logger in the configuration file.
 - `loadSecrets(options)` is the async form, for your own global setup or root hook. It always loads the
   secret, and a file that reads `process.env` when it loads does not see it.
 
