@@ -571,7 +571,10 @@ describePosix('sh/assume_role: aws_assume_role.sh', () => {
     fs.rmSync(path.join(tmp, 'bin', 'aws'))
     fs.writeFileSync(path.join(tmp, 'bin', 'node'), '#!/bin/bash\necho v22.14.0\n', { mode: 0o755 })
     const settings = `ROLE_NAME=it-role; AWS_PROFILE_TEST=${PROFILE}; ACCOUNT_ID_TEST=${ACCOUNT}; AWS_USER_ID_FILE_NAME=id.json; USER_IDENTIFIER_PREFIX=("x")`
-    const { out } = run(['-c', `source "$0" test; ${settings}; set_aws_credentials test </dev/null`, functions()], { PATH: bareSystem() })
+    // set_path adds /usr/local/bin, where a CI runner can keep its AWS CLI. Here it adds nothing, as on
+    // a machine without the CLI.
+    const noUsrLocalBin = 'set_path() { :; }'
+    const { out } = run(['-c', `source "$0" test; ${settings}; ${noUsrLocalBin}; set_aws_credentials test </dev/null`, functions()], { PATH: bareSystem() })
     expect(out).toContain("The 'aws' package is required for this script.")
     expect(out).not.toContain('AWS CLI is not installed or not in PATH.')
   })
