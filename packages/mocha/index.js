@@ -5,8 +5,24 @@ const NOT_LOADED =
   `${PACKAGE}: the secrets are not loaded. The setup did not run in this process or in a parent process. ` +
   "Add require('mocha-aws-secrets-manager/register') at the top of .mocharc.js, or run mocha --require mocha-aws-secrets-manager/register."
 
+// Runs before any AWS read, so a wrong option fails at once and not after the secret loads.
+const checkOptions = (options) => {
+  if (options !== undefined && !core.isPlainObject(options)) throw new Error(`${PACKAGE}: the options must be an object.`)
+  const { override, allowUnsafeKeys } = options ?? {}
+  if (override !== undefined && typeof override !== 'boolean') throw new Error(`${PACKAGE}: override must be true or false.`)
+  const listed = Array.isArray(allowUnsafeKeys) && allowUnsafeKeys.every((key) => typeof key === 'string')
+  if (allowUnsafeKeys !== undefined && !listed) throw new Error(`${PACKAGE}: allowUnsafeKeys must be a list of key names, such as ["NODE_OPTIONS"].`)
+}
+
 // `override` and `allowUnsafeKeys` belong to this wrapper, so the core never sees them.
-const splitOptions = ({ override, allowUnsafeKeys, ...coreOptions }) => ({ override: override === true, allowUnsafeKeys, coreOptions })
+const splitOptions = (options) => {
+  checkOptions(options)
+  const { override, allowUnsafeKeys, ...coreOptions } = options
+  return { override: override === true, allowUnsafeKeys, coreOptions }
+}
+
+// The call names the secret it writes. The environment variables choose the secret that loads, not this one.
+const targetOf = (options) => Object.fromEntries(['secretName', 'region'].filter((key) => options?.[key] !== undefined).map((key) => [key, options[key]]))
 
 // The warnings list key names only: a value never leaves the core.
 const publish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
@@ -23,12 +39,13 @@ const publish = (secrets, { override, allowUnsafeKeys, coreOptions }) => {
   if (others.length > 0) {
     log.warn(
       `${PACKAGE}: Skipped ${others.length} secret key(s) not put in process.env: ${others.join(', ')}. ` +
-        'They already exist or are not valid variable names. Use override: true to replace existing ones.'
+        'They already exist, or their name or value cannot go in process.env. Use override: true to replace existing ones.'
     )
   }
 }
 
 async function loadSecrets(options) {
+  checkOptions(options)
   const { override, allowUnsafeKeys, coreOptions } = splitOptions(await core.resolveOptions(options))
   const secrets = await core.loadSecrets(coreOptions)
   publish(secrets, { override, allowUnsafeKeys, coreOptions })
@@ -38,6 +55,7 @@ async function loadSecrets(options) {
 // Waits for a child process, so the next line of a config file, and every test file, can read the secret.
 // It reuses the secret that this process or a parent process loaded for the same name and region.
 function loadSecretsSync(options) {
+  checkOptions(options)
   const reply = core.loadSync(options)
   if (reply.reused) return core.readSecrets()
   const { override, allowUnsafeKeys, coreOptions } = splitOptions(reply.options)
@@ -53,7 +71,9 @@ function getSecrets() {
 
 async function updateSecret(values, options) {
   if (!core.isPlainObject(values)) throw new Error(`${PACKAGE}: updateSecret() needs an object of key/value pairs to merge.`)
-  const { override, allowUnsafeKeys, coreOptions } = splitOptions(await core.resolveOptions(options))
+  checkOptions(options)
+  const resolved = { ...(await core.resolveOptions(options)), ...targetOf(options) }
+  const { override, allowUnsafeKeys, coreOptions } = splitOptions(resolved)
   const result = await core.updateSecret(coreOptions, values)
   // This process shows the loaded secret, so only an update of that one refreshes it. With nothing loaded,
   // read the stored secret: a partial copy would mislead. Another secret changes in AWS and its local copy only.

@@ -294,3 +294,64 @@ describe('secret keys that make a program run code', () => {
     expect(logger.lines).toEqual([])
   })
 })
+
+describe('updateSecret writes the secret that the call names', () => {
+  it('also when AWS_SECRETS_NAME and AWS_SECRETS_REGION name another one', async () => {
+    process.env.AWS_SECRETS_NAME = 'team/from-env'
+    process.env.AWS_SECRETS_REGION = 'us-east-1'
+    core.updateSecret.mockResolvedValue({})
+    core.loadSecrets.mockResolvedValue({})
+
+    await updateSecret({ PWTEST_TOKEN: 'b' }, { secretName: 'team/b', region: 'eu-west-1', baseDir: dir, logger })
+
+    expect(core.updateSecret.mock.calls[0][0]).toMatchObject({ secretName: 'team/b', region: 'eu-west-1' })
+  })
+
+  it('takes the name from the environment when the call names none', async () => {
+    process.env.AWS_SECRETS_NAME = 'team/from-env'
+    core.updateSecret.mockResolvedValue({})
+    core.loadSecrets.mockResolvedValue({})
+
+    await updateSecret({ PWTEST_TOKEN: 'b' }, { region: 'eu-west-1', baseDir: dir, logger })
+
+    expect(core.updateSecret.mock.calls[0][0]).toMatchObject({ secretName: 'team/from-env', region: 'eu-west-1' })
+  })
+})
+
+describe('the options are checked before any AWS read', () => {
+  const { loadSecretsSync } = require('../index')
+  const noCoreCall = () => {
+    expect(core.loadSecrets).not.toHaveBeenCalled()
+    expect(core.updateSecret).not.toHaveBeenCalled()
+  }
+
+  it.each([['x'], [null], [['a']], [5]])('refuses %p as options', async (options) => {
+    const message = 'playwright-aws-secrets-manager: the options must be an object.'
+    await expect(loadSecrets(options)).rejects.toThrow(message)
+    expect(() => loadSecretsSync(options)).toThrow(message)
+    await expect(updateSecret({ PWTEST_TOKEN: 'b' }, options)).rejects.toThrow(message)
+    noCoreCall()
+  })
+
+  it.each([['yes'], [1], ['true']])('refuses override %p', async (override) => {
+    const message = 'playwright-aws-secrets-manager: override must be true or false.'
+    await expect(loadSecrets({ ...base, baseDir: dir, logger, override })).rejects.toThrow(message)
+    expect(() => loadSecretsSync({ override })).toThrow(message)
+    await expect(updateSecret({ PWTEST_TOKEN: 'b' }, { ...base, baseDir: dir, logger, override })).rejects.toThrow(message)
+    noCoreCall()
+  })
+
+  it.each([['NODE_OPTIONS'], [[1]], [{}]])('refuses allowUnsafeKeys %p', async (allowUnsafeKeys) => {
+    const message = 'playwright-aws-secrets-manager: allowUnsafeKeys must be a list of key names'
+    await expect(loadSecrets({ ...base, baseDir: dir, logger, allowUnsafeKeys })).rejects.toThrow(message)
+    expect(() => loadSecretsSync({ allowUnsafeKeys })).toThrow(message)
+    noCoreCall()
+  })
+
+  it('checks the options of the configuration file too', async () => {
+    writeFile(dir, 'aws-secrets.config.json', JSON.stringify({ ...base, override: 'yes' }))
+
+    await expect(loadSecrets({ baseDir: dir, logger })).rejects.toThrow('override must be true or false.')
+    noCoreCall()
+  })
+})
