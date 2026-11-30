@@ -76,8 +76,12 @@ case "$RUNNER" in
     export E2E_RUN_ID=offline E2E_SECRET_NAME=e2e/cypress E2E_PROFILE=e2e-profile E2E_REGION=eu-west-2
     E2E_EXPECTED="$(node -p "JSON.stringify(require('$HERE/seed.json')['e2e/cypress'])")"
     export E2E_EXPECTED
-    npx cypress run >cypress.log 2>&1 || { tail -n 40 cypress.log >&2; exit 1; }
+    npx cypress run >cypress.log 2>cypress.err || { tail -n 40 cypress.log cypress.err >&2; exit 1; }
     grep -E 'passing|failing|All specs passed' cypress.log | sed 's/\x1b\[[0-9;]*m//g' | tail -n 3 || true
+    # As in 2.x, the plugin prints its progress on stdout: Cypress marks or reorders the lines of a plugin on stderr.
+    grep -q 'Secret loaded correctly' cypress.log || { echo "the plugin printed no status line on stdout" >&2; exit 1; }
+    if grep -qE 'Starting plugin|Secret loaded correctly' cypress.err; then echo "the plugin printed its progress on stderr" >&2; exit 1; fi
+    echo "  the plugin printed its progress on stdout"
     MERGED='{"username":"e2e-user","password":"e2e-fake-password","rotated":"rotated-offline"}'
     GETS=1
     ;;
