@@ -29,8 +29,9 @@ reproduced on the published version first, and each fix has a test that fails on
 - `updateSecret` stops before any AWS call on a value that JSON cannot hold: a function, a Symbol, a
   BigInt, `NaN` or `Infinity`. 1.0.1 removed the stored key, or wrote `null`, without a word.
 - An option of the wrong type gives an error that names the option and the type, before any AWS call,
-  such as `"silent" must be true or false, not a string`. 1.0.1 read the text `'false'` as true, called
-  a number `"secretName" is missing`, and stopped on a `baseDir` number with an error of Node.
+  such as `"silent" must be true or false, not a string`. 1.0.1 read the text `'false'` as true. It
+  sent a number as `secretName` to AWS from `loadSecrets`, and called it `"secretName" is missing` in
+  `resolveOptions`. A number as `baseDir` stopped `resolveOptions` with an error of Node.
   `resolveOptions` also checks `override` and `allowUnsafeKeys`, so a wrong value in the configuration
   file stops the wrappers before the secret loads.
 - `isPlainObject` is false for a `Map` or a `Date`. So `updateSecret` refuses a `Map`, whose entries
