@@ -1,5 +1,5 @@
 const { isPlainObject } = require('./validate')
-const { secretKeyOf } = require('./secret-key')
+const { parseArn, referenceOf, resolvedArnOf, sameSecret, resetResolved } = require('./secret-key')
 
 const JSON_VARIABLE = 'AWS_SECRETS_JSON'
 // Names the secret in AWS_SECRETS_JSON, so a child process reuses it only for the same secret.
@@ -46,10 +46,29 @@ const toEnvValue = (value) => {
   return undefined
 }
 
-// The region and the name, also of a full ARN. Undefined when either is missing.
+// A name gives [region, name], and [region, name, ARN] once AWS gave its ARN. An ARN gives [region, null, ARN].
+// Undefined when the source names no secret.
 const sourceId = (source) => {
-  const { secretName, region } = source ?? {}
-  return typeof secretName === 'string' && typeof region === 'string' ? JSON.stringify(secretKeyOf({ secretName, region })) : undefined
+  const reference = referenceOf(source)
+  if (!reference) return undefined
+  if (reference.name === undefined) return JSON.stringify([parseArn(reference.arn)?.region ?? null, null, reference.arn])
+  return JSON.stringify(reference.arn ? [reference.region, reference.name, reference.arn] : [reference.region, reference.name])
+}
+
+// The secret that a process published, from its variable. A name without its ARN takes the ARN that AWS gave
+// to this process for it. Undefined for any other text.
+const publishedReference = (env = process.env) => {
+  let parsed
+  try {
+    parsed = JSON.parse(env[SOURCE_VARIABLE] ?? '')
+  } catch {
+    return undefined
+  }
+  if (!Array.isArray(parsed)) return undefined
+  const [region, name, arn] = parsed
+  const known = typeof arn === 'string' ? arn : undefined
+  if (typeof region === 'string' && typeof name === 'string') return { region, name, arn: known ?? resolvedArnOf({ secretName: name, region }) }
+  return name === null && known ? { arn: known } : undefined
 }
 
 const parsesToObject = (raw) => {
@@ -85,6 +104,9 @@ const lastPublished = (env) => {
 function publishToEnv(secrets, { override = false, env = process.env, source, allowUnsafeKeys, onSkip } = {}) {
   if (!isPlainObject(secrets)) throw new Error('The secrets must be an object of key/value pairs.')
   const allowed = checkAllowList(allowUnsafeKeys)
+  // Checked before the first variable changes, so a wrong option leaves the environment as it was.
+  // null is no callback, as in 1.0.3.
+  if (onSkip != null && typeof onSkip !== 'function') throw new Error('onSkip must be a function, such as (key, reason) => {}.')
   const previous = lastPublished(env)
   const skipped = []
   for (const [key, raw] of Object.entries(secrets)) {
@@ -119,26 +141,43 @@ function publishToEnv(secrets, { override = false, env = process.env, source, al
   return skipped
 }
 
-// True when this process or a parent process published the secret of the same name and region.
+// True when this process or a parent process published the same secret: see sameSecret().
 function hasSecretsFor(source, { env = process.env } = {}) {
-  const id = sourceId(source)
-  if (!id || env[SOURCE_VARIABLE] !== id) return false
+  if (!sameSecret(referenceOf(source), publishedReference(env))) return false
   return memory !== undefined || parsesToObject(env[JSON_VARIABLE])
 }
+
+// The object parsed last from the variable, so each read in a worker returns the same object.
+let parsedVariable
 
 // Memory first, then the variable a parent process left. Undefined when neither exists.
 function readSecrets({ env = process.env } = {}) {
   if (memory !== undefined) return memory
   const raw = env[JSON_VARIABLE]
-  return raw ? parseJsonVariable(raw) : undefined
+  if (!raw) return undefined
+  if (parsedVariable?.raw !== raw) parsedVariable = { raw, secrets: parseJsonVariable(raw) }
+  return parsedVariable.secrets
 }
 
 // The same test as readSecrets(), which throws on a variable that does not hold a JSON object.
 const hasSecrets = ({ env = process.env } = {}) => memory !== undefined || parsesToObject(env[JSON_VARIABLE])
 
-// Test helper: forgets the memory, as a new process would.
+// Test helper: forgets the memory and the ARNs that AWS gave, as a new process would.
 function resetEnvState() {
   memory = undefined
+  parsedVariable = undefined
+  resetResolved()
 }
 
-module.exports = { publishToEnv, readSecrets, hasSecrets, hasSecretsFor, resetEnvState, toEnvValue, isUnsafeEnvName, JSON_VARIABLE, SOURCE_VARIABLE }
+module.exports = {
+  publishToEnv,
+  readSecrets,
+  hasSecrets,
+  hasSecretsFor,
+  publishedReference,
+  resetEnvState,
+  toEnvValue,
+  isUnsafeEnvName,
+  JSON_VARIABLE,
+  SOURCE_VARIABLE
+}

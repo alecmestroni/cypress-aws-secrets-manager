@@ -3,6 +3,7 @@
 const fs = require('fs')
 const { resolveOptions } = require('./options')
 const { hasSecretsFor } = require('./env')
+const { resolvedArnOf } = require('./secret-key')
 
 const writeAll = (fd, text) => {
   const buffer = Buffer.from(text)
@@ -20,9 +21,10 @@ async function load() {
   const options = await resolveOptions(JSON.parse(fs.readFileSync(0, 'utf8') || '{}'))
   if (hasSecretsFor(options)) return { ok: true, reused: true }
   const secrets = await require('./aws').loadSecrets(options)
-  // A function cannot cross the process boundary, and the parent has its own console.
+  // A function cannot cross the process boundary, and the parent has its own console. The ARN that AWS gave tells
+  // the parent which secret a name is, so a later update by ARN refreshes it.
   const { logger, ...plain } = options
-  return { ok: true, reused: false, secrets, options: plain }
+  return { ok: true, reused: false, secrets, options: plain, arn: resolvedArnOf(options) }
 }
 
 async function main() {

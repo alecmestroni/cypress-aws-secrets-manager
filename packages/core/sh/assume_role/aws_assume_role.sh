@@ -273,7 +273,8 @@ function check_prerequisites {
     if [[ "$aws_version" =~ ^[0-9]+$ ]] && [ "$aws_version" -lt 2 ]; then
         log_error "AWS CLI version 2 is required. Found: $(aws --version 2>&1 | head -1 | cut -d' ' -f1)."
         log_error "Install it from https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html"
-        return 1
+        # 2: the reason is printed already.
+        return 2
     fi
     if ! [[ "$aws_version" =~ ^[0-9]+$ ]] || ! [ -x "$(command -v jq)" ]; then
         return 1
@@ -557,10 +558,10 @@ function browser_open_failed {
 # Function to login with AWS SSO
 function login_with_sso {
 
-    # Get the AWS account ID from the AWS profile
+    # Any account ID in the answer means that the SSO session of the profile works. The profile can be in another
+    # account than the role, which the script assumes after the login, in ACCOUNT_ID.
     ACCOUNT_ID_TEMP=$(aws sts get-caller-identity --query "Account" --profile "$AWS_PROFILE" | grep -o '[0-9]*')
-    # Check if the account ID matches the expected account ID
-    if [ "$ACCOUNT_ID_TEMP" != "$ACCOUNT_ID" ]; then
+    if ! [[ $ACCOUNT_ID_TEMP =~ ^[0-9]{12}$ ]]; then
         # Loop through the output of the AWS SSO login command
     log_warning "AWS SSO session expired, login needed."
     printf "\n"
@@ -587,7 +588,7 @@ function login_with_sso {
         fi
         return "$login_status"
     else
-        log_info "Session for account_id: $ACCOUNT_ID still valid..."
+        log_info "Session of profile $AWS_PROFILE still valid..."
     fi
 }
 
@@ -748,8 +749,9 @@ function set_aws_credentials {
     }
     # The local tools first: the check of the profiles needs the AWS CLI, and on WSL the config that
     # check_wsl copies.
+    # Status 2: a check printed its own reason, such as an AWS CLI 1.
     prerequisites || {
-        log_error "Unable to install prerequisites."
+        [ $? -eq 2 ] || log_error "Unable to install prerequisites."
         return 1
     }
     log_info "⚙️  Local prerequisites fulfilled."

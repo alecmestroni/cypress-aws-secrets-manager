@@ -146,7 +146,7 @@ variable that it inherited. It throws when the register did not run.
 | Option | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `secretName` | Yes | | The secret name, or its full ARN. |
-| `region` | Yes | | The AWS region of the secret. |
+| `region` | Yes | | The AWS region of the secret, such as `eu-west-1`. A text that is no region name, such as `EU-WEST-1`, stops before any AWS call. With an ARN, the package calls the region of the ARN. |
 | `strategy` | No | `multi` | How to get AWS credentials. See [Login strategies](#login-strategies). |
 | `profile` | No | | The AWS SSO profile of the `profile` strategy. |
 | `pathToCredentials` | No | | The file of the `credentials` strategy. See [Credentials file](#credentials-file). |
@@ -178,6 +178,11 @@ Three sources. A later source wins over an earlier one:
 
 For example: `AWS_SSO_STRATEGY=unset npx mocha`.
 
+In `AWS_SECRETS_NAME`, `AWS_SECRETS_REGION`, `AWS_SECRETS_PROFILE` and `AWS_SECRETS_LOCAL_DIR`, the text
+`false` turns the option off, and the text `true` stops with an error. So `AWS_SECRETS_LOCAL_DIR=false`
+turns off the local copy that the configuration file sets. A relative `AWS_SECRETS_LOCAL_DIR` starts
+from the folder where you run Mocha.
+
 About the configuration file:
 
 - Put it in the folder where you run Mocha, or in a parent folder up to the root of the repository, the
@@ -206,7 +211,7 @@ A missing `secretName` or `region`, or an unknown strategy, stops the run with a
 key and where to set it. A blank string counts as missing:
 
 ```text
-"secretName" is missing. Set it in one of: aws-secrets.config.js, aws-secrets.config.cjs, aws-secrets.config.mjs, aws-secrets.config.json in the base folder or a parent folder; the options passed to loadSecrets(); the environment variable AWS_SECRETS_NAME.
+"secretName" is missing. Set it in one of: aws-secrets.config.js, aws-secrets.config.cjs, aws-secrets.config.mjs, aws-secrets.config.json in "/work/app/e2e" or a parent folder up to "/work/app"; the options passed in code; the environment variable AWS_SECRETS_NAME.
 ```
 
 ### Login strategies
@@ -397,7 +402,13 @@ it('rotates the token', async function () {
 - The options are optional: the package reads the configuration file and the environment variables, as
   the register does. The `secretName` and `region` that you pass win over `AWS_SECRETS_NAME` and
   `AWS_SECRETS_REGION`, so the update goes to the secret that the call names.
-- With `localDir`, it also rewrites the local copy, so the next run does not load the old values.
+- With `localDir`, it also rewrites the local copy, so the next run does not load the old values. It
+  rewrites the other copy of the same secret too: the copy of the full ARN after an update by name, and
+  the copy of the name after an update by full ARN, when AWS gave that ARN for the name. When AWS does
+  not tell, that copy stays, and a warning names it. A copy that cannot be written is deleted, with a
+  warning, so the next run reads AWS.
+- A value that JSON cannot hold, such as `NaN`, a `Map` or a `Set`, stops the update before any AWS
+  call, with an error that names its path: `The value of "db.hosts[0]" is a Map, which JSON cannot hold.`
 - A key whose value is `undefined` stays as it is. The keys that you do not change keep their stored
   text, numbers too.
 - The updates of one secret run one at a time on one machine, also from parallel workers. Two machines
@@ -407,8 +418,9 @@ it('rotates the token', async function () {
   earlier is refreshed, also in a parallel worker, where the main process set it.
 - Other processes keep their old copy. The next run reads the new values.
 - When the options name another secret than the loaded one, it updates that secret and its local copy
-  only: `process.env` and `getSecrets()` keep the loaded secret. The name and the full ARN of the
-  loaded secret name the same secret, so an update by ARN refreshes them too.
+  only: `process.env` and `getSecrets()` keep the loaded secret. A name and a full ARN name the same
+  secret when AWS gave that ARN for the name, so an update by the full ARN of the loaded secret
+  refreshes them too. A secret of the same name in another AWS account is another secret.
 
 ## Work offline with a local copy
 
@@ -429,11 +441,14 @@ It helps when your AWS login does not last for the whole test session, such as a
 limited to one hour, and to work offline.
 
 - The file is `<localDir>/<secret name>.json`: `my-team/e2e` gives `.secrets/my-team/e2e.json`. A full
-  ARN gives the file of its secret name, without the random suffix, so a load by ARN and a load by
-  name share one copy.
+  ARN gives the file of the name in it, with the random suffix: `.secrets/my-team/e2e-AbCdEf.json`.
+- A name gives one file for every region and every account, and so does an ARN without the random
+  suffix. To load one name in two regions or two accounts, give each its own `localDir`, or load them
+  by full ARN.
 - The file holds the secret in clear text, readable by your user only: mode `0600`, and `0700` for a
   folder that the package creates. A folder that exists keeps its mode.
-- The local copy wins over AWS. Delete the file to read AWS again. `updateSecret` rewrites it.
+- The local copy wins over AWS. Delete the file to read AWS again. `updateSecret` rewrites the copies
+  of the secret: see [Update a secret](#update-a-secret).
 - Add the folder to `.gitignore`, or use an absolute path outside the repository.
 
 ## Running on CI
@@ -464,9 +479,9 @@ module.exports = {
 ```
 
 - `loadSecretsSync(options)` loads the secret in a child process and waits for it. It reuses the secret
-  that this process or a parent process loaded for the same name and region, so a second call makes no
-  AWS call. It cannot take a `logger`, because a function cannot reach the child process: set the
-  logger in the configuration file.
+  that this process or a parent process loaded for the same name and region, or the same full ARN, so a
+  second call makes no AWS call. It cannot take a `logger`, because a function cannot reach the child
+  process: set the logger in the configuration file.
 - `loadSecrets(options)` is the async form, for your own global setup or root hook. It always loads the
   secret, and a file that reads `process.env` when it loads does not see it.
 

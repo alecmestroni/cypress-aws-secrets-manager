@@ -336,6 +336,32 @@ describePosix('sh/assume_role: aws_authenticate.sh runs the aws_assume_role.sh o
     expect(code).toBe(1)
   })
 
+  // Review of 1.0.3: the status of the check went through `||`, so the general line followed the reason.
+  it('AWS CLI 1 prints its reason only, without "Unable to install prerequisites."', () => {
+    const { out } = runTemplate({ method: 'export', command: 'echo COMMAND-RAN', env: { STUB_AWS_VERSION: '1' } })
+    expect(out).toContain('AWS CLI version 2 is required')
+    expect(out).not.toContain('Unable to install prerequisites.')
+  })
+
+  // Review of 1.0.3: the SSO profile can be in another account than the role. Its valid session needs no login.
+  it('a valid session of a profile in another account logs in nowhere, assumes the role and runs the command', () => {
+    const { code, out, calls } = runTemplate({ method: 'export', command: 'echo COMMAND-RAN', env: { STUB_ACCOUNT: '222222222222' } })
+    expect(loggedIn(calls)).toEqual([])
+    expect(out).not.toContain('AWS SSO session expired')
+    expect(out).toContain(`Session of profile ${PROFILE} still valid`)
+    expect(calls.filter((call) => call.startsWith('aws sts assume-role'))).toHaveLength(1)
+    expect(out).toContain('COMMAND-RAN')
+    expect(code).toBe(0)
+  })
+
+  // Guard: an answer that is no account ID still logs in, as in 1.0.3.
+  it('an answer that is no account ID logs in, then runs the command', () => {
+    const { code, out, calls } = runTemplate({ method: 'export', command: 'echo COMMAND-RAN', env: { STUB_ACCOUNT: '12345' } })
+    expect(loggedIn(calls)).toEqual([`aws sso login --profile ${PROFILE}`])
+    expect(out).toContain('COMMAND-RAN')
+    expect(code).toBe(0)
+  })
+
   // The exit status of aws sso login was lost, so the script went on to assume the role.
   it('a failed SSO login stops the script with the login error, before any assume-role call', () => {
     const { code, out, calls } = runTemplate({ method: 'export', command: 'echo COMMAND-RAN', env: { STUB_ACCOUNT: '', STUB_LOGIN_STATUS: '1', STUB_LOGIN_OUTPUT: 'login refused' } })

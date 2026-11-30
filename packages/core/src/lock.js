@@ -20,11 +20,13 @@ const settings = {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
+const hashOf = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 24)
+
 // The hash keeps the name out of the temp folder.
-const lockPathFor = (options) => {
-  const id = crypto.createHash('sha256').update(JSON.stringify(secretKeyOf(options))).digest('hex').slice(0, 24)
-  return path.join(os.tmpdir(), `aws-secrets-manager-core-${id}.lock`)
-}
+const lockPathFor = (options) => path.join(os.tmpdir(), `aws-secrets-manager-core-${hashOf(JSON.stringify(secretKeyOf(options)))}.lock`)
+
+// The record names the secret by a hash of its ARN: the ARN holds the account ID, and the temp folder is shared.
+const secretIdOf = (arn) => (typeof arn === 'string' ? hashOf(arn) : undefined)
 
 const ownerFile = (lockPath) => path.join(lockPath, 'owner')
 
@@ -153,6 +155,8 @@ const readRecord = (lockPath) => {
   let fromFile
   try {
     fromFile = JSON.parse(fs.readFileSync(recordPathFor(lockPath), 'utf8'))
+    // A record of 1.0.3 holds the ARN itself.
+    if (fromFile?.secret === undefined && fromFile?.arn !== undefined) fromFile = { ...fromFile, secret: secretIdOf(fromFile.arn), arn: undefined }
   } catch {}
   const newest = [fromFile, records.get(lockPath)]
     .filter((record) => typeof record?.savedAt === 'number' && typeof record.versionId === 'string')
@@ -161,7 +165,8 @@ const readRecord = (lockPath) => {
 }
 
 const saveRecord = (lockPath, version) => {
-  const record = { versionId: version.versionId, createdDate: version.createdDate, previousId: version.previousId, arn: version.arn, savedAt: Date.now() }
+  const { versionId, createdDate, previousId, arn } = version
+  const record = { versionId, createdDate, previousId, secret: secretIdOf(arn), savedAt: Date.now() }
   records.set(lockPath, record)
   try {
     fs.writeFileSync(recordPathFor(lockPath), JSON.stringify(record), { mode: 0o600 })
@@ -196,4 +201,4 @@ async function withSecretLock(options, fn) {
   }
 }
 
-module.exports = { withSecretLock, lockPathFor, recordPathFor, settings }
+module.exports = { withSecretLock, lockPathFor, recordPathFor, secretIdOf, settings }

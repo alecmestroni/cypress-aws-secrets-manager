@@ -94,7 +94,10 @@ If a script or a test of yours matches the text that the plugin prints, check th
   `The AWS SSO session of profile "<profile>" has ended. Log in again with this command, then start the run again:`,
   followed by `aws sso login --profile <profile>`.
 - An unknown `AWS_SSO_STRATEGY` fails before any AWS call:
-  `Invalid strategy "<value>". Use one of: profile, default, unset, credentials, multi.`
+  `Invalid strategy "<value>". Use one of: profile, default, unset, credentials, multi.` A strategy that
+  is not a text names its kind: `Invalid strategy: a list. Use one of: ...`.
+- A `region` that is no AWS region name, such as `EU-WEST-1` or `eu_west_1`, fails before any AWS call:
+  `"region" must be an AWS region name, such as eu-west-1, not "EU-WEST-1".`
 - A setting of the wrong type fails before any AWS call, and names the setting, such as
   `"kmsKeyId" must be a text, not a number` or `AWS_SECRETS_LOCAL_DIR must be a folder name, not true.`
   `false` counts as not set, as in 2.x.
@@ -125,9 +128,11 @@ If a script or a test of yours matches the text that the plugin prints, check th
   its text: `Cannot load the credentials file "<path>": SyntaxError at line <n>. Check its JavaScript.`
 - A secret that holds valid JSON, but no object, names what it holds, such as
   `Secret "<name>" is not a JSON object of key/value pairs: it holds a JSON array`.
-- `updateSecret` stops before any AWS call on a value that JSON cannot hold:
-  `The value of "<key>" is NaN, which JSON cannot hold.` A `Map`, a `Set` and the other objects that
-  JSON writes as `{}` stop too: `The value of "<key>" is a Map, which JSON cannot hold.`
+- The `updateSecret` function in Node stops before any AWS call on a value that JSON cannot hold, and
+  names its path: `The value of "<path>" is NaN, which JSON cannot hold.` A `Map`, a `Set` and the other
+  objects that JSON writes as `{}` stop too: `The value of "<path>" is a Map, which JSON cannot hold.`
+  The `updateSecret` task gets the values after Cypress turned them into JSON in the browser, as in
+  2.3.4: `NaN` arrives as `null`, and a `Map` or a `Set` as `{}`.
 
 ## Types
 
@@ -146,11 +151,12 @@ In a TypeScript config:
 3.0.0 also holds the fixes of a full review of 2.3.4. The [changelog](CHANGELOG.md) lists them
 all. These ones can change what you see:
 
-- **A secret named by ARN** gets the local copy file of its name, without the random suffix of the
-  ARN: `arn:aws:secretsmanager:<region>:<account>:secret:my-team/e2e-AbCdEf` gives `my-team/e2e.json`,
-  the file that a load by name uses. 2.x cut the name at its first hyphen, so two secrets could share
-  one file. For a name with a hyphen, the first run downloads the secret again into the new file:
-  delete the old file. 3.0.0 to 3.0.2 kept the random suffix in the file name.
+- **A secret named by full ARN** gets the local copy file of the name in the ARN, with its random
+  suffix: `arn:aws:secretsmanager:<region>:<account>:secret:my-team/e2e-AbCdEf` gives
+  `my-team/e2e-AbCdEf.json`. So the secrets of one name in two AWS accounts or two regions keep two
+  copies. 2.x cut the name at its first hyphen, so two secrets could share one file. For a name with a
+  hyphen, the first run downloads the secret again into the new file: delete the old file. 3.0.3 used
+  the file of the name, `my-team/e2e.json`, for a full ARN: delete that file too.
 - **Both config names set.** When `config.env` holds `AWS_SECRET_MANAGER_CONFIG` and the old
   `awsSecretsManagerConfig`, the new name wins. 2.3.4 used the old name, and no version warns. Keep one
   of them.

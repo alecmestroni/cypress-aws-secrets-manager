@@ -1,6 +1,7 @@
 const { spawnSync } = require('child_process')
 const path = require('path')
 const { isPlainObject } = require('./validate')
+const { rememberArn } = require('./secret-key')
 
 const CHILD_SCRIPT = path.join(__dirname, 'child.js')
 // Set for the child only. A register that NODE_OPTIONS preloads there must not start one more child.
@@ -41,7 +42,9 @@ function loadSync(options = {}) {
     throw new Error(`The secret did not load: the child process stopped with ${end}. Its output is above.`)
   }
   if (!reply.ok) throw new Error(reply.message)
-  return reply.reused ? { reused: true } : { reused: false, secrets: reply.secrets, options: reply.options }
+  if (reply.reused) return { reused: true }
+  rememberArn(reply.options, reply.arn)
+  return { reused: false, secrets: reply.secrets, options: reply.options }
 }
 
 module.exports = { loadSync, CHILD_FLAG }

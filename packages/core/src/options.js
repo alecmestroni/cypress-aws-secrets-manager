@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { STRATEGIES, isPlainObject, stripBom, wrongType, withoutOff } = require('./validate')
+const { STRATEGIES, TEXT_OPTIONS, isPlainObject, stripBom, wrongType, withoutOff, regionError, shownStrategy } = require('./validate')
 const { loadModule } = require('./load-module')
 
 // The first file found wins. A .mjs file loads through import().
@@ -88,10 +88,18 @@ const readConfigFile = async (filePath) => {
   return exported
 }
 
+// A variable holds text only. For a name or a path, "false" turns the setting off, as false does in code, and "true"
+// gets the error of true. A relative AWS_SECRETS_LOCAL_DIR starts from the current folder, where the command runs:
+// a process with another baseDir, such as a Playwright worker, then finds the same copy.
+const fromEnvText = (key, text) => {
+  if (!TEXT_OPTIONS.includes(key)) return text
+  if (text === 'false' || text === 'true') return text === 'true'
+  return key === 'localDir' ? path.resolve(text) : text
+}
 const readEnvOptions = (env) => {
   const options = {}
   for (const [variable, key] of Object.entries(ENV_OPTIONS)) {
-    if (env[variable]) options[key] = env[variable]
+    if (env[variable]) options[key] = fromEnvText(key, env[variable])
   }
   if (env.ENV_LOG_MODE === 'silent') options.silent = true
   return options
@@ -107,8 +115,11 @@ const validate = (options, search) => {
       throw new Error(`"${key}" is missing. Set it in one of: ${placesFor(key, search)}.`)
     }
   }
-  if (options.strategy !== undefined && !STRATEGIES.includes(options.strategy)) {
-    throw new Error(`"strategy" must be one of ${STRATEGIES.join(', ')}, not "${options.strategy}". Set it in one of: ${placesFor('strategy', search)}.`)
+  const badRegion = regionError(options.region)
+  if (badRegion) throw new Error(`${badRegion}. Set it in one of: ${placesFor('region', search)}.`)
+  // null counts as not set, as in the type check: the core then uses multi.
+  if (options.strategy != null && !STRATEGIES.includes(options.strategy)) {
+    throw new Error(`"strategy" must be one of ${STRATEGIES.join(', ')}, not ${shownStrategy(options.strategy)}. Set it in one of: ${placesFor('strategy', search)}.`)
   }
 }
 

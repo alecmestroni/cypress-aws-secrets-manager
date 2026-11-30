@@ -1,37 +1,34 @@
-import type { UpdateSecretCommandOutput } from 'aws-secrets-manager-core'
+import type { Logger, UpdateSecretCommandOutput } from 'aws-secrets-manager-core'
+
+export type { Logger }
 
 export type Strategy = 'profile' | 'default' | 'unset' | 'credentials' | 'multi'
 
-export interface Logger {
-  info(...args: unknown[]): void
-  warn(...args: unknown[]): void
-  error(...args: unknown[]): void
-}
-
 export interface SecretsOptions {
-  /** Secret name or full ARN. Env: AWS_SECRETS_NAME. */
-  secretName?: string
-  /** AWS region. Env: AWS_SECRETS_REGION. */
-  region?: string
+  /** Secret name or ARN. Env: AWS_SECRETS_NAME. */
+  secretName?: string | undefined
+  /** AWS region name, such as eu-west-1. Env: AWS_SECRETS_REGION. */
+  region?: string | undefined
   /** Login strategy. Default 'multi'. Env: AWS_SSO_STRATEGY. */
-  strategy?: Strategy
+  strategy?: Strategy | undefined
   /** AWS SSO profile name. Env: AWS_SECRETS_PROFILE. */
-  profile?: string
+  profile?: string | false | undefined
   /** Credentials JSON file, relative to baseDir or absolute. */
-  pathToCredentials?: string
-  kmsKeyId?: string
+  pathToCredentials?: string | false | undefined
+  kmsKeyId?: string | false | undefined
   /** Local copy folder, relative to baseDir or absolute. Env: AWS_SECRETS_LOCAL_DIR. */
-  localDir?: string
+  localDir?: string | false | undefined
   /** Where the search for aws-secrets.config.* starts. Default process.cwd(). */
-  baseDir?: string
+  baseDir?: string | false | undefined
   /** Hides the progress lines. The status lines, warnings and errors still print. Env: ENV_LOG_MODE=silent. */
-  silent?: boolean
-  logger?: Logger
+  silent?: boolean | undefined
+  /** A logger with warn, error, and info or log, such as console. */
+  logger?: Logger | undefined
   /** Replace variables that already exist in process.env. Default false. */
-  override?: boolean
+  override?: boolean | undefined
   /** Unsafe key names to put in process.env all the same, such as ['NODE_OPTIONS']. Without it, a key that makes
    * programs run code (NODE_OPTIONS, BASH_ENV, PATH, LD_PRELOAD...) stays out of process.env, and in getSecrets(). */
-  allowUnsafeKeys?: string[]
+  allowUnsafeKeys?: string[] | undefined
 }
 
 export type Secrets = Record<string, unknown>
@@ -41,7 +38,7 @@ export function loadSecrets(options?: SecretsOptions): Promise<Secrets>
 
 /**
  * Loads the secret in a child process and waits for it, then fills process.env and AWS_SECRETS_JSON.
- * Reuses the secret that this process or a parent process loaded for the same name and region.
+ * Reuses the secret that this process or a parent process loaded: the same name in the same region, or the same ARN.
  * The options cannot hold a logger.
  */
 export function loadSecretsSync(options?: Omit<SecretsOptions, 'logger'>): Secrets

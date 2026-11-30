@@ -3,6 +3,99 @@
 Each package has its own version number. An entry names each package that it releases, with its
 version.
 
+## aws-secrets-manager-core 1.0.4, mocha-aws-secrets-manager 1.0.4, playwright-aws-secrets-manager 1.0.4, cypress-aws-secrets-manager 3.0.4
+
+Fixes for the bugs that four new reviews of the published 1.0.3 and 3.0.3 found. Each bug was
+reproduced on the published version first, and each fix has a test that fails on 1.0.3.
+
+**After the upgrade, delete the folder of the local copy once.** 1.0.3 and 3.0.3 wrote the copy of a
+full ARN to the file of its name. So a secret of the same name in another AWS account or region could
+put its values in the copy that a load by name reads.
+
+### aws-secrets-manager-core 1.0.4
+
+- The secrets of one name in two AWS accounts or two regions are two secrets again. With 1.0.3, the
+  second load by full ARN returned the first secret from the local copy, and an update by the ARN of
+  one account wrote its values into the copy of the other. `hasSecretsFor` also said `true` for the ARN
+  of another account, so a child process reused the wrong secret.
+  - The local copy of a full ARN is the file of the name in it, with the random suffix, as in 1.0.2:
+    `my-team/e2e-AbCdEf.json`.
+  - An update by full ARN still rewrites the copy of the name, but only when AWS gave that ARN for the
+    name: at a load by name in the same process, or at the one read by name that the update makes when
+    a copy or `process.env` holds the name. When AWS does not tell, that copy stays, and a warning
+    names it.
+  - `AWS_SECRETS_SOURCE` holds the full ARN that AWS gave, and `loadSync` gives the parent the ARN that
+    AWS gave to the child. A name whose ARN is not known is never the secret of a full ARN.
+- The record of the last update in the temp folder holds a hash of the ARN. The 1.0.3 record held the
+  ARN, so the account ID and the secret name. A record of 1.0.3 is still read.
+- A full ARN goes to the endpoint of its own region. 1.0.3 went to the endpoint of the `region` option.
+- A `region` that is no AWS region name, such as `EU-WEST-2`, `eu_west_2` or `eu-west-2 ` with a space,
+  stops before any AWS call: `"region" must be an AWS region name, such as eu-west-1, not "EU-WEST-2".`
+  With `multi`, 1.0.3 said that no login worked.
+- In `AWS_SECRETS_NAME`, `AWS_SECRETS_REGION`, `AWS_SECRETS_PROFILE` and `AWS_SECRETS_LOCAL_DIR`, the
+  text `false` turns the option off, and the text `true` stops with an error. 1.0.3 took both as names:
+  `AWS_SECRETS_LOCAL_DIR=false` wrote the secret in clear text to a folder named `false`. A relative
+  `AWS_SECRETS_LOCAL_DIR` starts from the current folder. 1.0.3 started it from `baseDir`, so two
+  `baseDir` values kept two copies.
+- The JSON check of `updateSecret` finds more values that JSON changes: an object of a class with no own
+  keys, such as `URLSearchParams`, `Headers`, an `ArrayBuffer`, a `WeakRef` or an `Intl.Collator`, a
+  `toJSON()` that returns nothing, an invalid `Date`, and `NaN` or `Infinity` in a `Number` object. The
+  error names the path of the value, such as `target[0]` or `list[0].deep`. 1.0.3 stored these values
+  as `{}` or `null`, and named the last key only, such as `0`.
+- When `updateSecret` cannot write a local copy, as when `localDir` is a file, it returns the response
+  of AWS, with a warning. It deletes a copy that it cannot write, so the next run reads AWS. A copy that
+  it can neither write nor delete stops with an error that names the copy and says that AWS has the
+  update. 1.0.3 threw after the update in AWS, and the error did not say that AWS had it.
+- A secret that is not a JSON object prints the error block before the error, as a wrong name does.
+  1.0.3 printed the error only. An empty `SecretString` gives `it is empty`: 1.0.3 called it binary.
+- A `strategy` that is a list or an object names its kind: `Invalid strategy: a list.` 1.0.3 printed
+  `Invalid strategy "unset"` for `['unset']`.
+- `publishToEnv` checks `onSkip` before the first variable changes:
+  `onSkip must be a function, such as (key, reason) => {}.` 1.0.3 threw a TypeError when it met the
+  first skipped key, with the environment half published. `onSkip: null` counts as not set.
+- `readSecrets()` returns the same object while `AWS_SECRETS_JSON` holds the same text. 1.0.3 parsed
+  the variable again at each call.
+- The assume-role login script:
+  - with AWS CLI 1, prints the version that it found and the install page only. 1.0.3 also printed
+    "Unable to install prerequisites."
+  - keeps a valid SSO session of a profile in another account than the role, and assumes the role. 1.0.3
+    logged in at each run.
+- The types accept `false` for `profile`, `pathToCredentials`, `kmsKeyId`, `localDir` and `baseDir`, a
+  logger with `log` in place of `info`, and `onSkip: null`, as the run time does.
+  `UpdateSecretCommandOutput` fits the AWS SDK type both ways, also with `exactOptionalPropertyTypes`.
+
+### mocha-aws-secrets-manager 1.0.4 and playwright-aws-secrets-manager 1.0.4
+
+- An update by the full ARN of a secret of the same name in another account leaves `process.env` and
+  `getSecrets()` as they are. 1.0.3 put the values of the other secret in them.
+- `override: null` and `allowUnsafeKeys: null`, in code or in the configuration file, count as not set.
+  1.0.3 stopped, and the register stopped only after it read the secret.
+- A skip reason that a newer core adds gets the general warning. 1.0.3 threw a TypeError.
+- The types accept `false` for the paths and the names, and a logger with `log` in place of `info`.
+- Playwright: `getSecrets()` returns the same object at each call in a worker too, as the README says.
+- Both depend on `aws-secrets-manager-core` ^1.0.4.
+
+### cypress-aws-secrets-manager 3.0.4
+
+- The local copy of a full ARN is the file of the name in it, with the random suffix, as in 3.0.2. With
+  the core fixes above.
+- An `AWS_SECRETS_LOCAL_DIR` that is an object gets "not an object":
+  `AWS_SECRETS_LOCAL_DIR must be a folder name, not an object.` 3.0.3 said "not a object".
+- The types accept `false` for `AWS_SECRETS_LOCAL_DIR`, `profile`, `kmsKeyId` and `pathToCredentials`,
+  as the run time does.
+- It depends on `aws-secrets-manager-core` ^1.0.4.
+
+### Documentation
+
+- The READMEs describe the local copy files, which copies `updateSecret` rewrites, the texts `false`
+  and `true` in the environment variables, the region format, the JSON check, `onSkip` and
+  `hasSecretsFor`.
+- The Mocha and Playwright READMEs show the message for a missing option as 1.0.3 prints it.
+- The Cypress README and MIGRATION.md say that Cypress turns the values of a task into JSON in the
+  browser: the `updateSecret` task stores `NaN` as `null`, and a `Map` or a `Set` as `{}`.
+- The 1.0.3 entry quoted the wrong message for a `strategy` of `true` from the Mocha and Playwright
+  wrappers. It is corrected below.
+
 ## aws-secrets-manager-core 1.0.3, mocha-aws-secrets-manager 1.0.3, playwright-aws-secrets-manager 1.0.3, cypress-aws-secrets-manager 3.0.3
 
 Fixes for the bugs that four new reviews of the published 1.0.2 and 3.0.2 found. Each bug was
@@ -14,8 +107,12 @@ reproduced on the published version first, and each fix has a test that fails on
   1.0.2 stopped with `"localDir" must be a text, not a boolean`, so `localDir: ci && '.secrets'` and the
   Cypress setting `--env AWS_SECRETS_LOCAL_DIR=false` broke. In `resolveOptions`, a `false` in code also
   turns off the value of the configuration file. `localDir: true` still stops.
-- A `strategy` that is not a text, such as `true`, gets `Invalid strategy "true". Use one of: ...`, as in
-  1.0.1. 1.0.2 said `"strategy" must be a text, not a boolean`.
+- A `strategy` that is not a text, such as `true`, gets a message that names the value and the
+  strategies. `loadSecrets`, `updateSecret` and the Cypress plugin say
+  `Invalid strategy "true". Use one of: ...`, as in 1.0.1. `resolveOptions`, which the Mocha and
+  Playwright wrappers call, says:
+  `"strategy" must be one of profile, default, unset, credentials, multi, not "true". Set it in one of: ...`
+  1.0.2 said `"strategy" must be a text, not a boolean`.
 - The types need neither the Node types nor the AWS SDK types. 1.0.2 took `UpdateSecretCommandOutput`
   from the AWS SDK, whose types need `@types/node`: a project without them, the default of TypeScript 7,
   failed with TS2307 and TS2591 unless it set `skipLibCheck`. The package now declares the type, and it

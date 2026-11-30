@@ -5,7 +5,7 @@ const vm = require('vm')
 const { mockClient } = require('aws-sdk-client-mock')
 const { SecretsManagerClient, GetSecretValueCommand, UpdateSecretCommand } = require('@aws-sdk/client-secrets-manager')
 const core = require('..')
-const { lockPathFor } = require('../src/lock')
+const { lockPathFor, secretIdOf } = require('../src/lock')
 const { createFilePath } = require('../src/local-copy')
 const { config, captureConsole, makeTmp, writeJson, failure } = require('./helpers')
 
@@ -119,7 +119,8 @@ describe('false turns an optional setting off, as in 1.0.1', () => {
 })
 
 describe('the record of the last write names the secret by its ARN', () => {
-  it('a record of another account does not stop the update, and the new record holds the ARN', async () => {
+  // 1.0.4: the record holds a hash of the ARN, so the shared temp folder shows no account ID.
+  it('a record of another account does not stop the update, and the new record holds a hash of the ARN', async () => {
     awsSettings.consistencyMs = 300
     const options = ownSecret()
     const arn = arnOf(options.secretName, '222222222222')
@@ -131,7 +132,9 @@ describe('the record of the last write names the secret by its ARN', () => {
     await core.updateSecret(options, { fromB: 'b' })
 
     expect(store.current()).toEqual({ base: 'b', fromB: 'b' })
-    expect(JSON.parse(fs.readFileSync(recordOf(options), 'utf8')).arn).toBe(arn)
+    const record = fs.readFileSync(recordOf(options), 'utf8')
+    expect(JSON.parse(record).secret).toBe(secretIdOf(arn))
+    expect(record).not.toContain('222222222222')
   })
 
   it('a record of the same ARN still makes the update wait for a version that is not older', async () => {
@@ -148,24 +151,29 @@ describe('the record of the last write names the secret by its ARN', () => {
   })
 })
 
-describe('the name and the full ARN name one secret', () => {
-  const ARN = arnOf('team/app')
-
-  it('hasSecretsFor matches the ARN of a secret published by name, and the name of one published by ARN', () => {
+// 1.0.4: a name is the secret of an ARN only when AWS gave that ARN for the name. The name can be of another account.
+describe('the name and the full ARN name one secret when AWS says so', () => {
+  it('hasSecretsFor matches the ARN of a secret that loaded by name from AWS, and the name of one that loaded by ARN', async () => {
+    const options = ownSecret()
+    const arn = arnOf(options.secretName)
+    storeWithArn(arn)
     const byName = {}
-    core.publishToEnv({ A: '1' }, { env: byName, source: config })
-    expect(core.hasSecretsFor({ secretName: ARN, region: 'eu-west-2' }, { env: byName })).toBe(true)
+    core.publishToEnv(await core.loadSecrets(options), { env: byName, source: options })
+    expect(core.hasSecretsFor({ ...options, secretName: arn }, { env: byName })).toBe(true)
 
     core.resetEnvState()
     const byArn = {}
-    core.publishToEnv({ A: '1' }, { env: byArn, source: { secretName: ARN, region: 'eu-west-2' } })
-    expect(core.hasSecretsFor(config, { env: byArn })).toBe(true)
-    expect(core.hasSecretsFor({ secretName: 'team/other', region: 'eu-west-2' }, { env: byArn })).toBe(false)
-    expect(core.hasSecretsFor({ secretName: arnOf('team/app', '111111111111', 'us-east-1'), region: 'eu-west-2' }, { env: byArn })).toBe(false)
+    core.publishToEnv(await core.loadSecrets({ ...options, secretName: arn }), { env: byArn, source: { ...options, secretName: arn } })
+    expect(core.hasSecretsFor({ ...options, secretName: arn }, { env: byArn })).toBe(true)
+    expect(core.hasSecretsFor({ ...options, secretName: 'team/other' }, { env: byArn })).toBe(false)
+    expect(core.hasSecretsFor({ ...options, secretName: arnOf(options.secretName, '111111111111', 'us-east-1') }, { env: byArn })).toBe(false)
+    // This process has not asked AWS for the name: it can be a secret of another account.
+    expect(core.hasSecretsFor(options, { env: byArn })).toBe(false)
   })
 
-  it('the local copy of a load by ARN is the file of a load by name', () => {
-    expect(createFilePath('.secrets', ARN)).toBe(createFilePath('.secrets', 'team/app'))
+  it('the local copy of a full ARN keeps its suffix, and a partial ARN gives the file of its name', () => {
+    expect(createFilePath('.secrets', arnOf('team/app'))).toBe(path.join('.secrets', 'team', 'app-AbCdEf.json'))
+    expect(createFilePath('.secrets', 'arn:aws:secretsmanager:eu-west-2:111111111111:secret:team/app')).toBe(createFilePath('.secrets', 'team/app'))
   })
 
   it('an update by ARN rewrites the local copy that the next load by name reads', async () => {
@@ -243,7 +251,7 @@ describe('updateSecret, with an object that JSON writes as {}', () => {
   ])('%s, also nested, stops the update before any AWS call', async (what, make) => {
     const err = await failure(core.updateSecret({ ...config, strategy: 'unset' }, { top: { nested: make() } }))
 
-    expect(err.message).toContain(`The value of "nested" is ${what}, which JSON cannot hold.`)
+    expect(err.message).toContain(`The value of "top.nested" is ${what}, which JSON cannot hold.`)
     expect(sm.calls()).toHaveLength(0)
   })
 

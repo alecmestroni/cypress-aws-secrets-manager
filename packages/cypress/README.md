@@ -192,7 +192,7 @@ The plugin reads four settings from `config.env`:
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `secretName` | Yes | The secret name, or its full ARN. |
-| `region` | Yes | The AWS region of the secret. |
+| `region` | Yes | The AWS region of the secret, such as `eu-west-1`. A text that is no region name, such as `EU-WEST-1`, stops before any AWS call. With an ARN, the plugin calls the region of the ARN. |
 | `profile` | No | The AWS SSO profile of the `profile` strategy. |
 | `pathToCredentials` | No | The file of the `credentials` strategy. See [Credentials file](#credentials-file). |
 | `kmsKeyId` | No | The KMS key that `updateSecret` sends with the new value. Needed for a secret of another AWS account. |
@@ -365,10 +365,17 @@ cy.task('updateSecret', { apiKey: 'new-value' }, { log: false })
   key, or changes the value of a key that exists. The keys that you do not change keep their stored
   text, numbers too. A key replaces the stored key as a whole: to change one key inside a stored
   object, pass the whole object.
+- Cypress turns the values of a task into JSON in the browser, before the task gets them: `NaN` and
+  `Infinity` arrive as `null`, and a `Map` or a `Set` as `{}`, and the task stores what arrives. Pass
+  texts, numbers, `true`, `false`, `null`, lists and plain objects. The `updateSecret` function in Node
+  gets the values as they are, so it stops on such a value, before any AWS call.
 - The updates of one secret run one at a time on one machine. Two machines that update the same secret
   at the same time can still lose one of the merges, such as two CI jobs.
 - With `AWS_SECRETS_LOCAL_DIR`, it also rewrites the local copy, so the next run does not load the old
-  values.
+  values. It rewrites the other copy of the same secret too: the copy of the full ARN after an update
+  by name, and the copy of the name after an update by full ARN, when AWS gave that ARN for the name.
+  When AWS does not tell, that copy stays, and a warning names it. A copy that cannot be written is
+  deleted, with a warning, so the next run reads AWS.
 - The running Cypress session keeps the values that it loaded. The next run reads the new ones.
 - The task needs `require('cypress-aws-secrets-manager/tasks')(on, config)` in `setupNodeEvents`,
   after `getSecretFromAWS`, as in the [quick start](#quick-start). In an ES module config, import
@@ -403,11 +410,14 @@ It helps when your AWS login does not last for the whole test session. An assume
 hour at most, and `cypress open` loads the configuration again at each restart.
 
 - The file is `<folder>/<secret name>.json`: `my-team/e2e` gives `.secrets/my-team/e2e.json`. A full
-  ARN gives the file of its secret name, without the random suffix, so a load by ARN and a load by
-  name share one copy.
+  ARN gives the file of the name in it, with the random suffix: `.secrets/my-team/e2e-AbCdEf.json`.
+- A name gives one file for every region and every account, and so does an ARN without the random
+  suffix. To load one name in two regions or two accounts, give each its own folder, or load them by
+  full ARN.
 - The file holds the secret in clear text, readable by your user only: mode `0600`, and `0700` for a
   folder that the plugin creates. A folder that exists keeps its mode.
-- The local copy wins over AWS. Delete the file to read AWS again. `updateSecret` rewrites it.
+- The local copy wins over AWS. Delete the file to read AWS again. `updateSecret` rewrites the copies
+  of the secret: see [Update a secret](#update-a-secret).
 - Add the folder to `.gitignore`, or use an absolute path outside the repository.
 
 ## Running on CI

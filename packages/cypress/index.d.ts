@@ -2,24 +2,26 @@ import type { UpdateSecretCommandOutput } from 'aws-secrets-manager-core'
 
 export type AwsSsoStrategy = 'profile' | 'default' | 'unset' | 'credentials' | 'multi'
 
+// false counts as not set, as in 2.x.
 export interface AwsSecretsManagerConfig {
   secretName: string
+  /** AWS region name, such as eu-west-1. An ARN uses the region in the ARN. */
   region: string
-  profile?: string
-  kmsKeyId?: string
+  profile?: string | false | undefined
+  kmsKeyId?: string | false | undefined
   /** Relative to the directory passed to the plugin, or absolute. */
-  pathToCredentials?: string
+  pathToCredentials?: string | false | undefined
   [key: string]: unknown
 }
 
 export interface SecretsEnv {
   /** Defaults to 'multi'. */
-  AWS_SSO_STRATEGY?: AwsSsoStrategy
-  /** Relative to the directory passed to the plugin, or absolute. */
-  AWS_SECRETS_LOCAL_DIR?: string
-  ENV_LOG_MODE?: string
-  AWS_SECRET_MANAGER_CONFIG?: AwsSecretsManagerConfig
-  awsSecretsManagerConfig?: AwsSecretsManagerConfig
+  AWS_SSO_STRATEGY?: AwsSsoStrategy | undefined
+  /** Relative to the directory passed to the plugin, or absolute. false turns the local copy off. */
+  AWS_SECRETS_LOCAL_DIR?: string | false | undefined
+  ENV_LOG_MODE?: string | undefined
+  AWS_SECRET_MANAGER_CONFIG?: AwsSecretsManagerConfig | undefined
+  awsSecretsManagerConfig?: AwsSecretsManagerConfig | undefined
   [key: string]: unknown
 }
 
