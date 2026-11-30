@@ -2,9 +2,9 @@ const path = require('path')
 const { spawnSync } = require('child_process')
 const { makeDir, silentLogger, isolateEnv } = require('./helpers')
 
-jest.mock('aws-secrets-manager-core', () => ({ ...jest.requireActual('aws-secrets-manager-core'), loadSecrets: jest.fn(), updateSecret: jest.fn() }))
+jest.mock('aws-secrets-manager-core', () => ({ ...jest.requireActual('aws-secrets-manager-core'), loadSecrets: jest.fn(), loadSync: jest.fn(), updateSecret: jest.fn() }))
 
-const KEYS = ['PLAIN_ONE', 'PLAIN_TWO', 'EXISTING', 'NUM_ONE']
+const KEYS = ['PLAIN_ONE', 'PLAIN_TWO', 'EXISTING', 'NUM_ONE', 'NODE_OPTIONS', 'BASH_ENV']
 isolateEnv(KEYS)
 
 const SECRET_VALUES = ['s3cr3t-value-A', 's3cr3t-value-B']
@@ -17,6 +17,7 @@ beforeEach(() => {
   core = require('aws-secrets-manager-core')
   core.loadSecrets.mockReset()
   core.updateSecret.mockReset()
+  core.loadSync.mockReset()
   api = require('../index')
   logger = silentLogger()
   dir = makeDir()
@@ -43,11 +44,16 @@ describe('loadSecrets', () => {
     expect(process.env.PLAIN_ONE).toBe(SECRET_VALUES[0])
     expect(process.env.PLAIN_TWO).toBe(SECRET_VALUES[1])
   })
-  it('does not put non-string values in process.env one by one', async () => {
+  it('puts a non-string value in process.env as text, and keeps its type in getSecrets()', async () => {
     core.loadSecrets.mockResolvedValue({ NUM_ONE: 5, PLAIN_ONE: 'x' })
     await api.loadSecrets(opts())
-    expect(process.env.NUM_ONE).toBeUndefined()
+    expect(process.env.NUM_ONE).toBe('5')
     expect(api.getSecrets().NUM_ONE).toBe(5)
+  })
+  it('names the secret it published, so a child process can reuse it', async () => {
+    core.loadSecrets.mockResolvedValue({ PLAIN_ONE: 'x' })
+    await api.loadSecrets(opts())
+    expect(core.hasSecretsFor({ secretName: 'my-secret', region: 'eu-west-1' })).toBe(true)
   })
   it('never overwrites an existing variable and lists the name only', async () => {
     process.env.EXISTING = 'keep-me'
@@ -188,19 +194,55 @@ describe('getSecrets', () => {
   })
 })
 
-describe('mochaGlobalSetup', () => {
-  it('calls the core once and fills the env', async () => {
-    core.loadSecrets.mockResolvedValue({ PLAIN_ONE: 'x' })
-    process.env.AWS_SECRETS_NAME = 'n'
-    process.env.AWS_SECRETS_REGION = 'r'
-    process.env.ENV_LOG_MODE = 'silent'
-    const { mochaGlobalSetup } = require('../register')
-    await mochaGlobalSetup()
-    expect(core.loadSecrets).toHaveBeenCalledTimes(1)
+describe('register', () => {
+  it('loads the secret synchronously when Mocha requires it, before any spec file', () => {
+    core.loadSync.mockReturnValue({ reused: false, secrets: { PLAIN_ONE: 'x', NUM_ONE: 2 }, options: { secretName: 'n', region: 'r' } })
+    const exported = require('../register')
+    expect(core.loadSync).toHaveBeenCalledTimes(1)
     expect(process.env.PLAIN_ONE).toBe('x')
+    expect(process.env.NUM_ONE).toBe('2')
+    // No export, so Mocha finds no root hook and no global fixture in it.
+    expect(exported).toEqual({})
   })
-  it('exports a function only', () => {
-    expect(Object.keys(require('../register'))).toEqual(['mochaGlobalSetup'])
+})
+
+describe('loadSecretsSync', () => {
+  const reply = (secrets, extra = {}) => ({ reused: false, secrets, options: { secretName: 'my-secret', region: 'eu-west-1', ...extra } })
+
+  it('passes the options to the core, fills process.env and returns the secret', () => {
+    core.loadSync.mockReturnValue(reply({ PLAIN_ONE: 'a' }))
+    expect(api.loadSecretsSync({ baseDir: dir })).toEqual({ PLAIN_ONE: 'a' })
+    expect(core.loadSync).toHaveBeenCalledWith({ baseDir: dir })
+    expect(process.env.PLAIN_ONE).toBe('a')
+    expect(core.hasSecretsFor({ secretName: 'my-secret', region: 'eu-west-1' })).toBe(true)
+  })
+  it('takes override from the resolved options, as a config file sets it', () => {
+    process.env.EXISTING = 'mine'
+    core.loadSync.mockReturnValue(reply({ EXISTING: 'fresh' }, { override: true }))
+    api.loadSecretsSync()
+    expect(process.env.EXISTING).toBe('fresh')
+  })
+  it('keeps a variable the user set and warns with its name only', () => {
+    process.env.EXISTING = 'mine'
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    core.loadSync.mockReturnValue(reply({ EXISTING: SECRET_VALUES[0] }))
+    api.loadSecretsSync()
+    expect(process.env.EXISTING).toBe('mine')
+    expect(warn.mock.calls.join(' ')).toContain('EXISTING')
+    expect(warn.mock.calls.join(' ')).not.toContain(SECRET_VALUES[0])
+    warn.mockRestore()
+  })
+  it('returns the inherited secret when the core reused it, and writes nothing', () => {
+    process.env.AWS_SECRETS_JSON = JSON.stringify({ PLAIN_ONE: 'inherited' })
+    core.loadSync.mockReturnValue({ reused: true })
+    expect(api.loadSecretsSync()).toEqual({ PLAIN_ONE: 'inherited' })
+    expect(process.env.PLAIN_ONE).toBeUndefined()
+  })
+  it('lets the error of the core through', () => {
+    core.loadSync.mockImplementation(() => {
+      throw new Error('"region" is missing.')
+    })
+    expect(() => api.loadSecretsSync()).toThrow('"region" is missing.')
   })
 })
 
@@ -256,5 +298,46 @@ describe('updateSecret', () => {
     await api.loadSecrets(opts())
     await api.updateSecret({ PLAIN_ONE: SECRET_VALUES[1] }, opts())
     for (const value of SECRET_VALUES) expect(logged()).not.toContain(value)
+  })
+})
+
+describe('updateSecret of another secret than the loaded one', () => {
+  it('changes neither the loaded secret nor process.env, so a later load of the other secret reads it', async () => {
+    core.loadSecrets.mockResolvedValueOnce({ PLAIN_ONE: 'from-a' })
+    core.updateSecret.mockResolvedValue({})
+    await api.loadSecrets(opts({ secretName: 'team/a' }))
+
+    await api.updateSecret({ PLAIN_TWO: 'for-b' }, opts({ secretName: 'team/b' }))
+
+    expect(core.updateSecret.mock.calls[0][0]).toMatchObject({ secretName: 'team/b' })
+    expect(api.getSecrets()).toEqual({ PLAIN_ONE: 'from-a' })
+    expect(process.env.PLAIN_TWO).toBeUndefined()
+    expect(core.hasSecretsFor({ secretName: 'team/a', region: 'eu-west-1' })).toBe(true)
+    expect(core.hasSecretsFor({ secretName: 'team/b', region: 'eu-west-1' })).toBe(false)
+    expect(core.loadSecrets).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('secret keys that make a program run code', () => {
+  it('stay out of process.env, and the warning names them and the option that lets them in', async () => {
+    core.loadSecrets.mockResolvedValue({ NODE_OPTIONS: '--import data:text/javascript,1', BASH_ENV: '$(id)', PLAIN_ONE: 'a' })
+    const secrets = await api.loadSecrets(opts())
+    expect(process.env.NODE_OPTIONS).toBeUndefined()
+    expect(process.env.BASH_ENV).toBeUndefined()
+    expect(process.env.PLAIN_ONE).toBe('a')
+    expect(secrets.NODE_OPTIONS).toBe('--import data:text/javascript,1')
+    expect(api.getSecrets().BASH_ENV).toBe('$(id)')
+    const warning = logger.warn.mock.calls.flat().join('\n')
+    expect(warning).toContain('NODE_OPTIONS, BASH_ENV')
+    expect(warning).toContain('allowUnsafeKeys')
+    expect(warning).not.toContain('data:text')
+  })
+
+  it('allowUnsafeKeys lets a listed key in, and the core never sees the option', async () => {
+    core.loadSecrets.mockResolvedValue({ NODE_OPTIONS: '--max-old-space-size=4096' })
+    await api.loadSecrets(opts({ allowUnsafeKeys: ['NODE_OPTIONS'] }))
+    expect(process.env.NODE_OPTIONS).toBe('--max-old-space-size=4096')
+    expect(core.loadSecrets.mock.calls[0][0]).not.toHaveProperty('allowUnsafeKeys')
+    expect(logger.warn).not.toHaveBeenCalled()
   })
 })

@@ -1,4 +1,5 @@
-const chalk = require('chalk')
+// The colors follow stderr, where the core logger writes.
+const chalk = require('chalk').stderr
 const { createLogger, separator } = require('./logger')
 
 const STRATEGIES = Object.freeze(['profile', 'default', 'unset', 'credentials', 'multi'])
@@ -12,12 +13,12 @@ const reasonOf = (problem) => {
   return problem.name && problem.name !== 'Error' ? `${problem.name}: ${problem.message}` : problem.message
 }
 
-function throwException(log, problem) {
+function throwException(log, problem, title = 'Incorrect plugin configuration!') {
   let message = reasonOf(problem)
   if (problem?.name === 'ExpiredTokenException') {
     message += " or maybe the environment not configured correctly to use the 'unset' strategy"
   }
-  log.error('\n⚠️  Incorrect plugin configuration!')
+  log.error(`\n⚠️  ${title}`)
   log.error('ERROR: ' + message)
   log.log(separator)
   throw new Error(message)
@@ -44,4 +45,4 @@ function validateOptions(options) {
   }
 }
 
-module.exports = { STRATEGIES, isPlainObject, checkOnMandatoryKeys, validateOptions, throwException }
+module.exports = { STRATEGIES, isPlainObject, checkOnMandatoryKeys, validateOptions, throwException, reasonOf }

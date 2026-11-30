@@ -1,7 +1,7 @@
 const fs = require('fs')
 const path = require('path')
-const { pathToFileURL } = require('url')
 const { STRATEGIES, isPlainObject } = require('./validate')
+const { loadModule } = require('./load-module')
 
 // The first file found wins. A .mjs file loads through import().
 const CONFIG_FILES = Object.freeze([
@@ -20,13 +20,10 @@ const ENV_OPTIONS = Object.freeze({
   AWS_SECRETS_LOCAL_DIR: 'localDir'
 })
 
-// require() cannot load an ES module before Node 22.12, nor one with top-level await after it.
-const IMPORT_INSTEAD = new Set(['ERR_REQUIRE_ESM', 'ERR_REQUIRE_ASYNC_MODULE'])
-
 // Every message names the places where the value can be set, so the reader knows where to fix it.
 const placesFor = (key) => {
   const variable = Object.keys(ENV_OPTIONS).find((name) => ENV_OPTIONS[name] === key)
-  const places = [`${CONFIG_FILES.join(', ')} in the base folder`, 'the options passed to loadSecrets()']
+  const places = [`${CONFIG_FILES.join(', ')} in the base folder or a parent folder`, 'the options passed to loadSecrets()']
   if (variable) places.push(`the environment variable ${variable}`)
   return places.join('; ')
 }
@@ -34,22 +31,40 @@ const placesFor = (key) => {
 // An undefined value must not hide the value of a lower layer.
 const defined = (object) => Object.fromEntries(Object.entries(object ?? {}).filter(([, value]) => value !== undefined))
 
-const findConfigFile = (baseDir) => {
-  const name = CONFIG_FILES.find((file) => fs.existsSync(path.join(baseDir, file)))
-  return name ? path.join(baseDir, name) : undefined
+const ancestorsOf = (dir) => {
+  const folders = [dir]
+  while (path.dirname(folders.at(-1)) !== folders.at(-1)) folders.push(path.dirname(folders.at(-1)))
+  return folders
 }
 
-const loadScript = async (filePath) => {
-  try {
-    return require(filePath)
-  } catch (err) {
-    if (!IMPORT_INSTEAD.has(err?.code)) throw err
-    return import(pathToFileURL(filePath).href)
+// The last folder to search: the repository root, which holds .git. Outside a repository, the nearest folder
+// with package.json, else baseDir. A config file of a folder above the project must never run.
+const searchTop = (baseDir) => {
+  const folders = ancestorsOf(baseDir)
+  const holds = (name) => (dir) => fs.existsSync(path.join(dir, name))
+  return folders.find(holds('.git')) ?? folders.find(holds('package.json')) ?? baseDir
+}
+
+// A Playwright config often sits in a subfolder, so the search goes up to searchTop().
+const findConfigFile = (baseDir) => {
+  const top = searchTop(baseDir)
+  for (let dir = baseDir; ; dir = path.dirname(dir)) {
+    const name = CONFIG_FILES.find((file) => fs.existsSync(path.join(dir, file)))
+    if (name) return path.join(dir, name)
+    if (dir === top) return undefined
   }
 }
 
-// An ES module namespace has a `default` key. A CommonJS value that looks the same is unwrapped too.
-const unwrapDefault = (value) => (isPlainObject(value) && 'default' in value ? value.default : value)
+// A relative path in a file of a parent folder starts from that folder, not from baseDir.
+const PATH_OPTIONS = ['localDir', 'pathToCredentials']
+const anchorPaths = (options, fileDir, baseDir) => {
+  if (fileDir === baseDir) return options
+  const anchored = { ...options }
+  for (const key of PATH_OPTIONS) {
+    if (typeof anchored[key] === 'string' && !path.isAbsolute(anchored[key])) anchored[key] = path.resolve(fileDir, anchored[key])
+  }
+  return anchored
+}
 
 const readConfigFile = async (filePath) => {
   const isJson = filePath.endsWith('.json')
@@ -58,7 +73,7 @@ const readConfigFile = async (filePath) => {
     if (isJson) {
       exported = JSON.parse(fs.readFileSync(filePath, 'utf8'))
     } else {
-      exported = unwrapDefault(await loadScript(filePath))
+      exported = await loadModule(filePath)
       if (typeof exported === 'function') exported = await exported()
     }
   } catch (err) {
@@ -96,7 +111,7 @@ const validate = (options) => {
 async function resolveOptions(options = {}, { env = process.env } = {}) {
   const baseDir = path.resolve(options?.baseDir ?? process.cwd())
   const filePath = findConfigFile(baseDir)
-  const fromFile = filePath ? await readConfigFile(filePath) : {}
+  const fromFile = filePath ? anchorPaths(await readConfigFile(filePath), path.dirname(filePath), baseDir) : {}
   const resolved = { ...defined(fromFile), ...defined(options), ...readEnvOptions(env), baseDir }
   validate(resolved)
   return resolved

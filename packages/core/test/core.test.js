@@ -36,9 +36,13 @@ describe('public API', () => {
         'STRATEGIES',
         'checkOnMandatoryKeys',
         'createLogger',
+        'SOURCE_VARIABLE',
         'hasSecrets',
+        'hasSecretsFor',
         'isPlainObject',
+        'isUnsafeEnvName',
         'loadSecrets',
+        'loadSync',
         'publishToEnv',
         'readSecrets',
         'resetEnvState',
@@ -215,5 +219,24 @@ describe('checkOnMandatoryKeys', () => {
   it('returns quietly when every key is there', () => {
     expect(() => core.checkOnMandatoryKeys({ secretName: 's', region: 'r' }, ['secretName', 'region'])).not.toThrow()
     expect(output).toEqual([])
+  })
+})
+
+describe('the default logger', () => {
+  it('writes every line to stderr, so stdout carries only what the runner prints, such as a JSON report', () => {
+    const script = `const log = require(${JSON.stringify(path.join(__dirname, '..'))}).createLogger()
+log.log('STATUS-LINE'); log.info('PROGRESS-LINE'); log.warn('WARNING-LINE'); log.error('FAILURE-LINE')`
+    const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' })
+    expect(result.stdout).toBe('')
+    for (const line of ['STATUS-LINE', 'PROGRESS-LINE', 'WARNING-LINE', 'FAILURE-LINE']) expect(result.stderr).toContain(line)
+  })
+
+  it('in silent mode, still writes the status line to stderr only', () => {
+    const script = `const log = require(${JSON.stringify(path.join(__dirname, '..'))}).createLogger({ silent: true })
+log.log('STATUS-LINE'); log.info('PROGRESS-LINE')`
+    const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8' })
+    expect(result.stdout).toBe('')
+    expect(result.stderr).toContain('STATUS-LINE')
+    expect(result.stderr).not.toContain('PROGRESS-LINE')
   })
 })

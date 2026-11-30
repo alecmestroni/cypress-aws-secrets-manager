@@ -1,6 +1,7 @@
 const { defineConfig } = require('@playwright/test')
 
-// No browser: the tests only read process.env and the secrets fixture. run.sh runs each spec file alone.
+// The other way to load: a global setup. The config file itself cannot read the secret then.
+// No browser: the tests only read process.env and the secrets fixture.
 module.exports = defineConfig({
   testDir: './tests',
   workers: 2,

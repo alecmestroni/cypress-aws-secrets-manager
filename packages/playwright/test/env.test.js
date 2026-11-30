@@ -6,7 +6,7 @@ const core = require('aws-secrets-manager-core')
 const { tempDir, writeFile, recordingLogger, clearEnv } = require('./helpers')
 const { loadSecrets, getSecrets, updateSecret } = require('../index')
 
-const KEYS = ['PWTEST_TOKEN', 'PWTEST_OTHER', 'PWTEST_COUNT', 'PWTEST_NESTED']
+const KEYS = ['PWTEST_TOKEN', 'PWTEST_OTHER', 'PWTEST_COUNT', 'PWTEST_NESTED', 'NODE_OPTIONS', 'BASH_ENV']
 const base = { secretName: 'my/secret', region: 'eu-west-1' }
 
 let dir
@@ -35,12 +35,12 @@ describe('loadSecrets', () => {
     await expect(loadSecrets({ ...base, baseDir: dir, logger })).resolves.toEqual({ PWTEST_TOKEN: 'v1', PWTEST_COUNT: 3 })
   })
 
-  it('puts string values in process.env, and only those', async () => {
+  it('puts each value in process.env as text, as jq tostring does', async () => {
     core.loadSecrets.mockResolvedValue({ PWTEST_TOKEN: 'v1', PWTEST_COUNT: 3, PWTEST_NESTED: { a: 1 } })
     await loadSecrets({ ...base, baseDir: dir, logger })
     expect(process.env.PWTEST_TOKEN).toBe('v1')
-    expect(process.env.PWTEST_COUNT).toBeUndefined()
-    expect(process.env.PWTEST_NESTED).toBeUndefined()
+    expect(process.env.PWTEST_COUNT).toBe('3')
+    expect(process.env.PWTEST_NESTED).toBe('{"a":1}')
   })
 
   it('puts the whole secret in AWS_SECRETS_JSON, non-strings too', async () => {
@@ -251,5 +251,46 @@ describe('no secret value in any log or error', () => {
     } finally {
       spies.forEach((s) => s.mockRestore())
     }
+  })
+})
+
+describe('updateSecret of another secret than the loaded one', () => {
+  it('changes neither the loaded secret nor process.env, so a later load of the other secret reads it', async () => {
+    core.loadSecrets.mockResolvedValueOnce({ PWTEST_TOKEN: 'from-a' })
+    core.updateSecret.mockResolvedValue({})
+    await loadSecrets({ ...base, secretName: 'team/a', baseDir: dir, logger })
+
+    await updateSecret({ PWTEST_OTHER: 'for-b' }, { ...base, secretName: 'team/b', baseDir: dir, logger })
+
+    expect(core.updateSecret.mock.calls[0][0]).toMatchObject({ secretName: 'team/b' })
+    expect(getSecrets()).toEqual({ PWTEST_TOKEN: 'from-a' })
+    expect(process.env.PWTEST_OTHER).toBeUndefined()
+    expect(core.hasSecretsFor({ secretName: 'team/a', region: 'eu-west-1' })).toBe(true)
+    expect(core.hasSecretsFor({ secretName: 'team/b', region: 'eu-west-1' })).toBe(false)
+    expect(core.loadSecrets).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('secret keys that make a program run code', () => {
+  it('stay out of process.env, and the warning names them and the option that lets them in', async () => {
+    core.loadSecrets.mockResolvedValue({ NODE_OPTIONS: '--import data:text/javascript,1', BASH_ENV: '$(id)', PWTEST_TOKEN: 'a' })
+    const secrets = await loadSecrets({ ...base, baseDir: dir, logger })
+    expect(process.env.NODE_OPTIONS).toBeUndefined()
+    expect(process.env.BASH_ENV).toBeUndefined()
+    expect(process.env.PWTEST_TOKEN).toBe('a')
+    expect(secrets.NODE_OPTIONS).toBe('--import data:text/javascript,1')
+    expect(getSecrets().BASH_ENV).toBe('$(id)')
+    const warning = logger.lines.join('\n')
+    expect(warning).toContain('NODE_OPTIONS, BASH_ENV')
+    expect(warning).toContain('allowUnsafeKeys')
+    expect(warning).not.toContain('data:text')
+  })
+
+  it('allowUnsafeKeys lets a listed key in, and the core never sees the option', async () => {
+    core.loadSecrets.mockResolvedValue({ NODE_OPTIONS: '--max-old-space-size=4096' })
+    await loadSecrets({ ...base, baseDir: dir, logger, allowUnsafeKeys: ['NODE_OPTIONS'] })
+    expect(process.env.NODE_OPTIONS).toBe('--max-old-space-size=4096')
+    expect(core.loadSecrets.mock.calls[0][0]).not.toHaveProperty('allowUnsafeKeys')
+    expect(logger.lines).toEqual([])
   })
 })

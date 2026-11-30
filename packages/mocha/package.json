@@ -9,13 +9,17 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
-    "./register": "./register.js",
+    "./register": {
+      "types": "./register.d.ts",
+      "default": "./register.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
     "index.d.ts",
-    "register.js"
+    "register.js",
+    "register.d.ts"
   ],
   "scripts": {
     "test": "jest"
@@ -40,7 +44,7 @@
   },
   "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/mocha#readme",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "peerDependencies": {
     "mocha": ">=10"

@@ -6,6 +6,12 @@
 # - ACCOUNT_ID_<ENV>: the AWS account ID the profile must reach.
 
 ENV=$(echo "$1" | tr '[:lower:]' '[:upper:]')
+# A plain name only: bash evaluates an array subscript in the indirect expansions below, so a name
+# such as TEST[$(command)] would run the command.
+if [[ ! $ENV =~ ^[A-Z0-9_]+$ ]]; then
+    printf '❌ Invalid environment name "%s". Use letters, digits and _ only, for example: test\n' "$1"
+    return 1 2>/dev/null || exit 1
+fi
 profile_var="AWS_PROFILE_$ENV"
 account_var="ACCOUNT_ID_$ENV"
 AWS_PROFILE="${!profile_var}"
@@ -20,6 +26,8 @@ export AWS_PROFILE
 
 # Check to see if we are already logged in
 ACCOUNT_ID_TEMP=$(aws sts get-caller-identity --query "Account" --output text --profile "$AWS_PROFILE" 2>/dev/null)
+# On Windows, the AWS CLI ends its line with CRLF.
+ACCOUNT_ID_TEMP="${ACCOUNT_ID_TEMP//$'\r'/}"
 
 if [ "$ACCOUNT_ID_TEMP" = "$ACCOUNT_ID" ]; then
     echo "AWS SSO session still valid, no login needed"

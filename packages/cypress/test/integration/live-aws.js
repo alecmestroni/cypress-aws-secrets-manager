@@ -155,7 +155,7 @@ async function main() {
   const cacheFile = path.join(cache, `${name}.json`)
   await check('the local copy is written owner-only, then read instead of AWS', async () => {
     const first = await load(cachedEnv)
-    assert(first.printed.includes('Local file not found'), 'the first run found a local copy')
+    assert(first.printed.includes('Local copy not found'), 'the first run found a local copy')
     assert((fs.statSync(cacheFile).mode & 0o777) === 0o600, 'the local copy is not 0600')
     assert((fs.statSync(path.dirname(cacheFile)).mode & 0o777) === 0o700, 'the local copy folder is not 0700')
     // A key that only the local copy holds proves the second run never asked AWS.

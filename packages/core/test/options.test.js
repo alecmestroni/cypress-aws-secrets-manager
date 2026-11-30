@@ -115,6 +115,67 @@ describe('config file discovery', () => {
   })
 })
 
+describe('search in parent folders', () => {
+  // The top folder holds .git, so the search never leaves the temporary tree.
+  const makeRepo = (rootFiles, ...sub) => {
+    const root = makeDir(rootFiles)
+    fs.mkdirSync(path.join(root, '.git'))
+    const dir = path.join(root, ...sub)
+    fs.mkdirSync(dir, { recursive: true })
+    return { root, dir }
+  }
+
+  it('finds the file in a parent folder, and keeps baseDir', async () => {
+    const { dir } = makeRepo({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'up', region: 'r1' }) }, 'tests', 'playwright')
+    expect(await resolveOptions({ baseDir: dir }, { env: {} })).toMatchObject({ secretName: 'up', region: 'r1', baseDir: dir })
+  })
+
+  it('takes the nearest file', async () => {
+    const { root, dir } = makeRepo({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'root', region: 'r1' }) }, 'ui')
+    fs.writeFileSync(path.join(root, 'ui', 'aws-secrets.config.json'), JSON.stringify({ secretName: 'ui', region: 'r1' }))
+    expect((await resolveOptions({ baseDir: dir }, { env: {} })).secretName).toBe('ui')
+  })
+
+  it('stops at the folder that holds .git', async () => {
+    const outside = makeDir({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'outside', region: 'r1' }) })
+    const repo = path.join(outside, 'repo')
+    fs.mkdirSync(path.join(repo, '.git'), { recursive: true })
+    await expect(resolveOptions({ baseDir: repo }, { env: {} })).rejects.toThrow('"secretName" is missing. Set it in one of: aws-secrets.config.js')
+  })
+
+  it('also stops at a .git file, as a submodule or a worktree has', async () => {
+    const outside = makeDir({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'outside', region: 'r1' }) })
+    const repo = path.join(outside, 'repo')
+    fs.mkdirSync(repo)
+    fs.writeFileSync(path.join(repo, '.git'), 'gitdir: elsewhere')
+    await expect(resolveOptions({ baseDir: repo }, { env: {} })).rejects.toThrow('"secretName" is missing')
+  })
+
+  it('starts a relative path of a parent file from the folder of that file', async () => {
+    const file = { secretName: 'up', region: 'r1', localDir: '.secrets', pathToCredentials: 'creds/aws.json' }
+    const { root, dir } = makeRepo({ 'aws-secrets.config.json': JSON.stringify(file) }, 'ui')
+    expect(await resolveOptions({ baseDir: dir }, { env: {} })).toMatchObject({
+      localDir: path.join(root, '.secrets'),
+      pathToCredentials: path.join(root, 'creds', 'aws.json'),
+      baseDir: dir
+    })
+  })
+
+  it('keeps an absolute path of a parent file, and a relative path from code or the environment', async () => {
+    const absolute = path.join(path.parse(process.cwd()).root, 'abs', 'secrets')
+    const { dir } = makeRepo({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'up', region: 'r1', localDir: absolute }) }, 'ui')
+    expect((await resolveOptions({ baseDir: dir }, { env: {} })).localDir).toBe(absolute)
+    expect((await resolveOptions({ baseDir: dir, localDir: 'mine' }, { env: {} })).localDir).toBe('mine')
+    expect((await resolveOptions({ baseDir: dir }, { env: { AWS_SECRETS_LOCAL_DIR: 'env-dir' } })).localDir).toBe('env-dir')
+  })
+
+  it('keeps a relative path of a file in baseDir as it is', async () => {
+    const { dir } = makeRepo({}, 'here')
+    fs.writeFileSync(path.join(dir, 'aws-secrets.config.json'), JSON.stringify({ secretName: 's', region: 'r1', localDir: '.secrets' }))
+    expect((await resolveOptions({ baseDir: dir }, { env: {} })).localDir).toBe('.secrets')
+  })
+})
+
 describe('precedence', () => {
   const file = "module.exports = { secretName: 'file', region: 'file-region', profile: 'file-profile' }"
 
@@ -258,5 +319,50 @@ describe('ES module config file', () => {
   it('still loads a CommonJS .js file in a "type": "commonjs" package', () => {
     const dir = makeDir({ 'package.json': '{ "type": "commonjs" }', 'aws-secrets.config.js': "module.exports = { secretName: 'cjs', region: 'r' }" })
     expect(JSON.parse(resolveInChild(dir).stdout).secretName).toBe('cjs')
+  })
+})
+
+describe('the search outside a git repository', () => {
+  // The cases below need a temporary folder with no .git and no package.json above it.
+  const ancestorsOf = (dir) => {
+    const list = []
+    for (let current = dir; ; current = path.dirname(current)) {
+      list.push(current)
+      if (path.dirname(current) === current) return list
+    }
+  }
+  const tmpRoot = fs.realpathSync(require('os').tmpdir())
+  const hermetic = !ancestorsOf(tmpRoot).some((dir) => ['.git', 'package.json'].some((name) => fs.existsSync(path.join(dir, name))))
+  const itHermetic = hermetic ? it : it.skip
+  // A config file that leaves a mark when something runs it.
+  const marking = (secretName) => `require('fs').writeFileSync(__dirname + '/RAN', ''); module.exports = { secretName: '${secretName}', region: 'r1' }`
+
+  itHermetic('stops at the nearest folder that holds package.json', async () => {
+    const outside = makeDir({ 'aws-secrets.config.js': marking('outside') })
+    const project = path.join(outside, 'project')
+    fs.mkdirSync(path.join(project, 'tests'), { recursive: true })
+    fs.writeFileSync(path.join(project, 'package.json'), '{}')
+    await expect(resolveOptions({ baseDir: path.join(project, 'tests') }, { env: {} })).rejects.toThrow('"secretName" is missing')
+    expect(fs.existsSync(path.join(outside, 'RAN'))).toBe(false)
+
+    fs.writeFileSync(path.join(project, 'aws-secrets.config.json'), JSON.stringify({ secretName: 'project', region: 'r1' }))
+    expect((await resolveOptions({ baseDir: path.join(project, 'tests') }, { env: {} })).secretName).toBe('project')
+  })
+
+  itHermetic('without .git or package.json, reads the base folder only, and runs no file above it', async () => {
+    const outside = makeDir({ 'aws-secrets.config.js': marking('outside') })
+    const dir = path.join(outside, 'sub')
+    fs.mkdirSync(dir)
+    await expect(resolveOptions({ baseDir: dir }, { env: {} })).rejects.toThrow('"secretName" is missing')
+    expect(fs.existsSync(path.join(outside, 'RAN'))).toBe(false)
+  })
+
+  it('in a git repository, walks past a package.json up to the folder with .git, as a monorepo needs', async () => {
+    const root = makeDir({ 'aws-secrets.config.json': JSON.stringify({ secretName: 'root', region: 'r1' }) })
+    fs.mkdirSync(path.join(root, '.git'))
+    const app = path.join(root, 'packages', 'web')
+    fs.mkdirSync(path.join(app, 'e2e'), { recursive: true })
+    fs.writeFileSync(path.join(app, 'package.json'), '{}')
+    expect((await resolveOptions({ baseDir: path.join(app, 'e2e') }, { env: {} })).secretName).toBe('root')
   })
 })

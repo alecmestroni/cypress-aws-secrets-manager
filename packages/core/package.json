@@ -41,7 +41,7 @@
   },
   "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/core#readme",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "@aws-sdk/client-secrets-manager": "^3.1178.0",

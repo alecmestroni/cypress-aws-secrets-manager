@@ -20,13 +20,16 @@ export interface SecretsOptions {
   kmsKeyId?: string
   /** Local copy folder, relative to baseDir or absolute. Env: AWS_SECRETS_LOCAL_DIR. */
   localDir?: string
-  /** Folder of the configuration file. Default process.cwd(). */
+  /** Where the search for aws-secrets.config.* starts. Default process.cwd(). */
   baseDir?: string
-  /** Hides the status lines. Warnings and errors still print. Env: ENV_LOG_MODE=silent. */
+  /** Hides the progress lines. The status lines, warnings and errors still print. Env: ENV_LOG_MODE=silent. */
   silent?: boolean
   logger?: Logger
   /** Replace variables that already exist in process.env. Default false. */
   override?: boolean
+  /** Unsafe key names to put in process.env all the same, such as ['NODE_OPTIONS']. Without it, a key that makes
+   * programs run code (NODE_OPTIONS, BASH_ENV, PATH, LD_PRELOAD...) stays out of process.env, and in getSecrets(). */
+  allowUnsafeKeys?: string[]
 }
 
 export type Secrets = Record<string, unknown>
@@ -34,8 +37,18 @@ export type Secrets = Record<string, unknown>
 /** Loads the secret, then fills process.env and AWS_SECRETS_JSON. */
 export function loadSecrets(options?: SecretsOptions): Promise<Secrets>
 
+/**
+ * Loads the secret in a child process and waits for it, then fills process.env and AWS_SECRETS_JSON.
+ * Reuses the secret that this process or a parent process loaded for the same name and region.
+ * The options cannot hold a logger.
+ */
+export function loadSecretsSync(options?: Omit<SecretsOptions, 'logger'>): Secrets
+
 /** Returns the secrets from memory, or from AWS_SECRETS_JSON. Throws when the setup did not run. */
 export function getSecrets(): Secrets
 
-/** Merges values into the stored secret, then refreshes the env and the memory of this process. */
+/**
+ * Merges values into the stored secret and its local copy. When the options name the loaded secret, or when nothing
+ * is loaded, it then refreshes the env and the memory of this process. Another secret leaves them as they are.
+ */
 export function updateSecret(values: Secrets, options?: SecretsOptions): Promise<object>

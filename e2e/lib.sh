@@ -101,7 +101,8 @@ e2e_stub_assert() {
 }
 
 # Runs the copied login template with a stub aws first on PATH, as the user would.
-# Why: it proves the template finds aws_sso.sh in a real npm install.
+# Why: it proves the template finds aws_sso.sh in a real npm install. E2E_LOGIN_SHELL picks the shell
+# that starts the template (default bash): the 2.3.4 README showed sh.
 e2e_login_template() {
   local dir="$1" work="$2" out
   local calls="$work/aws-calls.log"
@@ -111,8 +112,70 @@ e2e_login_template() {
   : >"$calls"
   sed -e 's/^AWS_PROFILE_TEST=""/AWS_PROFILE_TEST="e2e-sso"/' -e 's/^ACCOUNT_ID_TEST=""/ACCOUNT_ID_TEST="111111111111"/' \
     "$dir/node_modules/aws-secrets-manager-core/sh/sso/aws_authenticate.sh" >"$dir/aws_authenticate.sh"
-  out="$(cd "$dir" && PATH="$work/bin:$PATH" bash aws_authenticate.sh test 'echo COMMAND-RAN' 2>&1)" || { echo "$out" >&2; echo "the login template failed" >&2; return 1; }
+  out="$(cd "$dir" && PATH="$work/bin:$PATH" "${E2E_LOGIN_SHELL:-bash}" aws_authenticate.sh test 'echo COMMAND-RAN' 2>&1)" || { echo "$out" >&2; echo "the login template failed" >&2; return 1; }
   grep -q 'COMMAND-RAN' <<<"$out" || { echo "$out" >&2; echo "the command after the login did not run" >&2; return 1; }
   grep -q '^aws sso login --profile e2e-sso$' "$calls" || { echo "the stub aws did not get the SSO login" >&2; return 1; }
-  echo "  login template ok: found aws_sso.sh in the installed core, ran the stub aws login"
+  echo "  login template ok (${E2E_LOGIN_SHELL:-bash}): found aws_sso.sh in the installed core, ran the stub aws login"
+}
+
+# Runs the copied assume-role template with a stub aws first on PATH, after a first run saved the
+# identifier. The stub ends its lines with CRLF, as the AWS CLI does on Windows. E2E_CRLF_JQ=1 does
+# the same to jq, as a native jq.exe does in Git Bash. Why: there node gives the template a Windows path.
+e2e_login_template_assume_role() {
+  local dir="$1" work="$2" out real_jq
+  local calls="$work/aws-assume-calls.log" bin="$work/bin-assume"
+  mkdir -p "$bin" "$work/home"
+  cat >"$bin/aws" <<EOF
+#!/bin/bash
+echo "aws \$*" >>"$calls"
+case "\$1 \$2" in
+  '--version ') printf 'aws-cli/2.17.0 Python/3.12.6 Windows/10 exe/AMD64\r\n' ;;
+  'configure list-profiles') printf 'default\r\ne2e-assume\r\n' ;;
+  'sts get-caller-identity') printf '"111111111111"\r\n' ;;
+  'sts assume-role') printf '{\r\n  "Credentials": {"AccessKeyId": "ASIAE2EFAKE", "SecretAccessKey": "e2e-fake", "SessionToken": "e2e-token", "Expiration": "2099-01-01T00:00:00Z"},\r\n  "AssumedRoleUser": {"Arn": "arn:aws:sts::111111111111:assumed-role/e2e-role/XXX-e2e"}\r\n}\r\n' ;;
+esac
+EOF
+  chmod +x "$bin/aws"
+  if [ "${E2E_CRLF_JQ:-}" = 1 ]; then
+    real_jq="$(command -v jq)" || { echo "jq is not installed" >&2; return 1; }
+    # awk, not sed: BSD sed writes \r as the letter r.
+    cat >"$bin/jq" <<EOF
+#!/bin/bash
+set -o pipefail
+"$real_jq" "\$@" | awk '{ printf "%s\r\n", \$0 }'
+EOF
+    chmod +x "$bin/jq"
+  fi
+  : >"$calls"
+  sed -e 's/^ROLE_NAME=""/ROLE_NAME="e2e-role"/' -e 's/^AWS_PROFILE_TEST=""/AWS_PROFILE_TEST="e2e-assume"/' \
+    -e 's/^ACCOUNT_ID_TEST=""/ACCOUNT_ID_TEST="111111111111"/' \
+    "$dir/node_modules/aws-secrets-manager-core/sh/assume_role/aws_authenticate.sh" >"$dir/aws_authenticate_assume.sh"
+  printf '{"USER_IDENTIFIER": "XXX-e2e", "AWS_METHOD": "export"}\n' >"$dir/aws_user_identifier.json"
+  out="$(cd "$dir" && HOME="$work/home" PATH="$bin:$PATH" "${E2E_LOGIN_SHELL:-bash}" aws_authenticate_assume.sh test 'printenv AWS_ACCESS_KEY_ID' 2>&1 </dev/null)" ||
+    { echo "$out" >&2; echo "the assume-role template failed" >&2; return 1; }
+  grep -qx 'ASIAE2EFAKE' <<<"$out" || { echo "$out" | cat -v >&2; echo "the command did not get the assumed credentials" >&2; return 1; }
+  grep -qx 'aws sts assume-role --role-arn arn:aws:iam::111111111111:role/e2e-role --role-session-name XXX-e2e' "$calls" ||
+    { cat -v "$calls" >&2; echo "the stub aws did not get the assume-role call" >&2; return 1; }
+  echo "  assume-role template ok (${E2E_LOGIN_SHELL:-bash}): found aws_assume_role.sh in the installed core, read CRLF lines, the command got the credentials"
+}
+
+# Checks that a runner's JSON report on stdout parses, and that the core's lines went to stderr instead.
+# Usage: e2e_json_report <stdout file> <stderr file>
+e2e_json_report() {
+  local report="$1" errors="$2"
+  node -e '
+    const fs = require("fs")
+    const [report, errors] = process.argv.slice(1)
+    let parsed
+    try {
+      parsed = JSON.parse(fs.readFileSync(report, "utf8"))
+    } catch (err) {
+      console.error(`stdout is not a JSON report (${err.message}). Its first line: ${fs.readFileSync(report, "utf8").split("\n")[0].slice(0, 120)}`)
+      process.exit(1)
+    }
+    const passed = parsed.stats?.passes ?? parsed.stats?.expected
+    if (!(passed > 0)) { console.error("the JSON report holds no passed test"); process.exit(1) }
+    if (!fs.readFileSync(errors, "utf8").includes("Secret loaded correctly")) { console.error("the core printed nothing on stderr"); process.exit(1) }
+    console.log(`  ${report}: valid JSON, ${passed} passed; the core printed on stderr`)
+  ' "$report" "$errors"
 }

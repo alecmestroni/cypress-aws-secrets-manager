@@ -7,7 +7,8 @@
 #
 # Usage:
 # bash aws_authenticate.sh <ENVIRONMENT> <COMMAND>
-# Where `<ENVIRONMENT>` names one pair of AWS_PROFILE_<ENV> and ACCOUNT_ID_<ENV> below.
+# Where `<ENVIRONMENT>` names one pair of AWS_PROFILE_<ENV> and ACCOUNT_ID_<ENV> below:
+# letters, digits and _ only, for example test for AWS_PROFILE_TEST.
 #
 # Requirements:
 # - aws-secrets-manager-core in your devDependencies: npm install --save-dev aws-secrets-manager-core
@@ -17,6 +18,12 @@
 # - AWS_USER_ID_FILE_NAME: The name of the file that stores the AWS user ID.
 # - USER_IDENTIFIER_PREFIX: A prefix used for identifying users.
 #
+
+# The login needs bash. `sh aws_authenticate.sh`, as the 2.3.4 README showed, starts dash on Debian,
+# Ubuntu and WSL, or bash in POSIX mode on macOS: then this file starts again with bash.
+case "${BASH_VERSION:-}:${SHELLOPTS:-}" in
+    :* | *posix*) [ -n "${AWS_AUTHENTICATE_BASH:-}" ] || AWS_AUTHENTICATE_BASH=1 exec bash "$0" "$@" ;;
+esac
 
 # Only one of the following two variables should be set
 # - Array of valid user prefixes
@@ -40,6 +47,8 @@ AWS_USER_ID_FILE_NAME="aws_user_identifier.json"
 # Node looks for the package from the folder of this file. pnpm hides a package that is not a direct
 # dependency, so Node also looks from each wrapper, because each wrapper depends on the core.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The login script keeps AWS_USER_ID_FILE_NAME in this folder, next to this file, never in node_modules.
+AWS_USER_ID_DIR="$SCRIPT_DIR"
 LOGIN_SCRIPT="$(cd "$SCRIPT_DIR" && node -e '
 const path = require("path")
 const bases = [process.cwd()]

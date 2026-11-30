@@ -6,11 +6,11 @@ has its own package, and every package uses the same core.
 | Package | For | Folder |
 | --- | --- | --- |
 | [`cypress-aws-secrets-manager`](packages/cypress/README.md) | Cypress: merges the secret into `config.env`. | `packages/cypress` |
-| [`mocha-aws-secrets-manager`](packages/mocha/README.md) | Mocha: one `--require` loads the secret before the parallel workers start. | `packages/mocha` |
-| [`playwright-aws-secrets-manager`](packages/playwright/README.md) | Playwright: a `globalSetup`, and a worker-scoped `secrets` fixture. | `packages/playwright` |
+| [`mocha-aws-secrets-manager`](packages/mocha/README.md) | Mocha: one line in `.mocharc.js` loads the secret before Mocha loads a test file. | `packages/mocha` |
+| [`playwright-aws-secrets-manager`](packages/playwright/README.md) | Playwright: one import loads the secret before the rest of `playwright.config` runs, and a worker-scoped `secrets` fixture. | `packages/playwright` |
 | [`aws-secrets-manager-core`](packages/core/README.md) | The AWS logic and the login scripts. A wrapper installs it for you. | `packages/core` |
 
-Install the package of your runner. It brings the core with it. Every package needs Node 20 or later.
+Install the package of your runner. It brings the core with it. Every package needs Node 22 or later.
 
 ```bash
 npm install --save-dev cypress-aws-secrets-manager
@@ -18,6 +18,7 @@ npm install --save-dev cypress-aws-secrets-manager
 
 ## What every package does
 
+- Each run fetches the secret again. No file on disk holds it, unless you ask for the local copy.
 - Five ways to get AWS credentials: an SSO profile, the `default` profile, the AWS SDK default
   chain, a credentials file, or `multi`, which tries them in turn.
 - An optional local copy of the secret, owner-only, that wins over AWS. A team can work offline,

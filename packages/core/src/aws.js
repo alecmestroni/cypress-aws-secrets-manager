@@ -1,12 +1,14 @@
 const { SecretsManagerClient, GetSecretValueCommand, UpdateSecretCommand } = require('@aws-sdk/client-secrets-manager')
 const { fromSSO } = require('@aws-sdk/credential-providers')
 const converter = require('number-to-words')
-const chalk = require('chalk')
+// The colors follow stderr, where the core logger writes.
+const chalk = require('chalk').stderr
 const path = require('path')
 const fs = require('fs')
 const { createLogger, separator } = require('./logger')
 const { createFilePath, getLocalSecrets, writeSecretsToFile } = require('./local-copy')
-const { checkOnMandatoryKeys, isPlainObject, throwException, validateOptions } = require('./validate')
+const { checkOnMandatoryKeys, isPlainObject, throwException, validateOptions, reasonOf } = require('./validate')
+const { loadModule } = require('./load-module')
 
 // The order 'multi' tries; 'multi' itself is not a client strategy.
 const MULTI_STRATEGIES = ['profile', 'default', 'unset', 'credentials']
@@ -14,6 +16,21 @@ const MULTI_STRATEGIES = ['profile', 'default', 'unset', 'credentials']
 const MANDATORY_CREDENTIALS = ['accessKeyId', 'secretAccessKey']
 
 const mask = (object) => Object.fromEntries(Object.keys(object).map((key) => [key, '*'.repeat(5)]))
+
+// The AWS SDK ends each error that needs a new SSO login with this advice.
+const SSO_LOGIN_ADVICE = 'aws sso login'
+const ssoSessionEnded = (err) => typeof err?.message === 'string' && err.message.includes(SSO_LOGIN_ADVICE)
+
+// The profile that an attempt logs in with. 'unset' uses the SDK chain, which reads AWS_PROFILE.
+const profileOf = (options, strategy) => ({ profile: options.profile, default: 'default', unset: process.env.AWS_PROFILE })[strategy]
+
+// A session that ended is no configuration error. The first line says so, and gives the command to copy.
+function throwSessionEnded(log, profile, details) {
+  const name = profile && (/^[\w.@+-]+$/.test(profile) ? profile : JSON.stringify(profile))
+  const subject = profile ? `The AWS SSO session of profile "${profile}"` : 'The AWS SSO session'
+  const command = name ? `${SSO_LOGIN_ADVICE} --profile ${name}` : SSO_LOGIN_ADVICE
+  throwException(log, `${subject} has ended. Log in again with this command, then start the run again:\n  ${command}\n\n${details}`, 'The AWS SSO session has ended')
+}
 
 // Relative paths resolve from baseDir, the folder of the runner configuration.
 const resolveFrom = (options, target) => path.resolve(options.baseDir ?? process.cwd(), target)
@@ -94,31 +111,37 @@ async function resolveSecret(options, log) {
 
 async function tryMultiStrategy(options, log) {
   const failures = []
+  // The first attempt whose SSO session ended. Another strategy can still succeed.
+  let ended
   for (const [index, strategy] of MULTI_STRATEGIES.entries()) {
     const attempt = index + 1
     let client
     let response
     try {
-      client = createClient(options, strategy, attempt, log)
+      client = await createClient(options, strategy, attempt, log)
       response = await fetchSecret(client, options.secretName, log)
     } catch (err) {
       log.info(chalk.red(converter.toOrdinal(attempt) + ' attempt FAILED with ERROR: ') + chalk.white(err.message))
       failures.push(`${strategy}: ${err.message}`)
+      if (!ended && ssoSessionEnded(err)) ended = { profile: profileOf(options, strategy) }
       continue
     }
     // Outside the try: a secret that does not parse is not a login failure to retry.
     return { client, secrets: parseSecret(response, options.secretName) }
   }
-  throwException(log, 'All login attempts have been exhausted. Unable to log in using any supported credential strategy.\n' + failures.join('\n'))
+  const reasons = 'All login attempts have been exhausted. Unable to log in using any supported credential strategy.\n' + failures.join('\n')
+  if (ended) throwSessionEnded(log, ended.profile, reasons)
+  throwException(log, reasons)
 }
 
 async function getSecretsFromAws(options, strategy, log) {
   let client
   let response
   try {
-    client = createClient(options, strategy, 1, log)
+    client = await createClient(options, strategy, 1, log)
     response = await fetchSecret(client, options.secretName, log)
   } catch (err) {
+    if (ssoSessionEnded(err)) throwSessionEnded(log, profileOf(options, strategy), reasonOf(err))
     throwException(log, err)
   }
   return { client, secrets: parseSecret(response, options.secretName) }
@@ -185,13 +208,13 @@ function setClientWithoutCredentials(options, counter, log) {
   return new SecretsManagerClient({ region: options.region })
 }
 
-function setClientWithCredentials(options, counter, log) {
+async function setClientWithCredentials(options, counter, log) {
   log.info('\n' + converter.toOrdinal(counter) + ' attempt: Trying to retrieve secrets using AWS credentials passed by user')
   if (!options.pathToCredentials) {
     throw new Error("The 'credentials' strategy needs the 'pathToCredentials' option")
   }
   // resolve(), not join(): an absolute path keeps the credentials outside the project.
-  const credentials = readCredentialsFile(resolveFrom(options, options.pathToCredentials))
+  const credentials = await readCredentialsFile(resolveFrom(options, options.pathToCredentials))
   checkOnMandatoryKeys(credentials, MANDATORY_CREDENTIALS, log)
   log.info('\n' + chalk.cyan('\nCredentials imported correctly: ') + chalk.white(JSON.stringify(mask(credentials), null, 1)))
   const { accessKeyId, secretAccessKey, sessionToken } = credentials
@@ -201,17 +224,29 @@ function setClientWithCredentials(options, counter, log) {
   })
 }
 
+const isFile = (candidate) => fs.statSync(candidate, { throwIfNoEntry: false })?.isFile() === true
+
+// An existing file wins, so a file without extension that holds JSON is parsed. Else a path without
+// extension finds what require() finds, as in 2.x: a .js or .json file, or the index of a folder.
+const findCredentialsFile = (filePath) => {
+  if (isFile(filePath)) return filePath
+  if (path.extname(filePath)) return undefined
+  try {
+    return require.resolve(filePath)
+  } catch {
+    return undefined
+  }
+}
+
 // A JSON file is parsed, not required: require() caches it, so refreshed credentials went unseen.
-// A .js file is still required; a path without extension still finds the .json file.
-function readCredentialsFile(filePath) {
-  const candidates = path.extname(filePath) ? [filePath] : [filePath, filePath + '.json']
-  const found = candidates.find((candidate) => fs.existsSync(candidate))
+async function readCredentialsFile(filePath) {
+  const found = findCredentialsFile(filePath)
   if (!found) {
     throw new Error(`Cannot find the credentials file "${filePath}"`)
   }
-  if (['.js', '.cjs'].includes(path.extname(found))) {
-    delete require.cache[found]
-    return require(found)
+  if (['.js', '.cjs', '.mjs'].includes(path.extname(found))) {
+    // A fresh read, so changed credentials are seen. An ES module gives its default export.
+    return loadModule(found, { fresh: true })
   }
   let credentials
   try {

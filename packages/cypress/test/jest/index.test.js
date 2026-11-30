@@ -5,6 +5,8 @@ jest.mock('aws-secrets-manager-core', () => ({
   updateSecret: jest.fn()
 }))
 
+const path = require('path')
+const { spawnSync } = require('child_process')
 const core = require('aws-secrets-manager-core')
 const { getSecretFromAWS, updateSecret } = require('../../src/index')
 const registerTasks = require('../../src/tasks')
@@ -137,5 +139,38 @@ describe('tasks', () => {
     expect(event).toBe('task')
     await expect(tasks.updateSecret({ a: '1' })).resolves.toEqual({ Name: 'test-secret' })
     expect(core.updateSecret).toHaveBeenCalledWith(expect.objectContaining({ baseDir: directory }), { a: '1' })
+  })
+
+  // Cypress gives the absolute path of the config file. The README passes its folder, __dirname, to getSecretFromAWS.
+  it('uses the folder of the config file, also when --config-file puts it in a subfolder', async () => {
+    core.updateSecret.mockResolvedValue({ Name: 'test-secret' })
+    const on = jest.fn()
+    const configFile = path.join(directory, 'config', 'cypress.config.js')
+
+    registerTasks(on, { env: { AWS_SECRET_MANAGER_CONFIG: config }, projectRoot: directory, configFile })
+    await on.mock.calls[0][1].updateSecret({ a: '1' })
+
+    expect(core.updateSecret).toHaveBeenCalledWith(expect.objectContaining({ baseDir: path.join(directory, 'config') }), { a: '1' })
+  })
+
+  it('takes the folder as a third argument, for a project that passes another folder to getSecretFromAWS', async () => {
+    core.updateSecret.mockResolvedValue({ Name: 'test-secret' })
+    const on = jest.fn()
+    const configFile = path.join(directory, 'cypress.config.js')
+
+    registerTasks(on, { env: { AWS_SECRET_MANAGER_CONFIG: config }, projectRoot: directory, configFile }, path.join(directory, 'e2e'))
+    await on.mock.calls[0][1].updateSecret({ a: '1' })
+
+    expect(core.updateSecret).toHaveBeenCalledWith(expect.objectContaining({ baseDir: path.join(directory, 'e2e') }), { a: '1' })
+  })
+})
+
+describe('tasks types', () => {
+  it('accept the config that Cypress passes, and a folder as the third argument', () => {
+    const tsc = require.resolve('typescript/bin/tsc')
+    const fixture = path.join(__dirname, '..', 'types', 'tasks.ts')
+    const result = spawnSync(process.execPath, [tsc, '--noEmit', '--strict', '--skipLibCheck', fixture], { encoding: 'utf8' })
+    expect(result.stdout + result.stderr).toBe('')
+    expect(result.status).toBe(0)
   })
 })

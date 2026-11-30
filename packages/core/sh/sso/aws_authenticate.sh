@@ -7,13 +7,20 @@
 #
 # Usage:
 # bash aws_authenticate.sh <ENVIRONMENT> <COMMAND>
-# Where `<ENVIRONMENT>` names one pair of AWS_PROFILE_<ENV> and ACCOUNT_ID_<ENV> below.
+# Where `<ENVIRONMENT>` names one pair of AWS_PROFILE_<ENV> and ACCOUNT_ID_<ENV> below:
+# letters, digits and _ only, for example test for AWS_PROFILE_TEST.
 #
 # Requirements:
 # - aws-secrets-manager-core in your devDependencies: npm install --save-dev aws-secrets-manager-core
 # - AWS_PROFILE_<environment>: The AWS CLI profile for the specified environment.
 # - ACCOUNT_ID_<environment>: The AWS account ID for the specified environment.
 #
+
+# The login needs bash. `sh aws_authenticate.sh`, as the 2.3.4 README showed, starts dash on Debian,
+# Ubuntu and WSL, or bash in POSIX mode on macOS: then this file starts again with bash.
+case "${BASH_VERSION:-}:${SHELLOPTS:-}" in
+    :* | *posix*) [ -n "${AWS_AUTHENTICATE_BASH:-}" ] || AWS_AUTHENTICATE_BASH=1 exec bash "$0" "$@" ;;
+esac
 
 # Define constants for AWS profiles and account IDs
 AWS_PROFILE_TEST=""

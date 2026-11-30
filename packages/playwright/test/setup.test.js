@@ -47,6 +47,25 @@ describe('global setup', () => {
     expect(core.loadSecrets.mock.calls[0][0].baseDir).toBe(process.cwd())
   })
 
+  it('calls nothing when the config imported the register, which loaded the same secret', async () => {
+    const dir = tempDir()
+    writeFile(dir, 'aws-secrets.config.json', JSON.stringify({ secretName: 'cfg/secret', region: 'eu-west-1' }))
+    process.env.AWS_SECRETS_JSON = JSON.stringify({ PWTEST_TOKEN: 'from-register' })
+    process.env.AWS_SECRETS_SOURCE = JSON.stringify(['eu-west-1', 'cfg/secret'])
+    await globalSetup({ configFile: path.join(dir, 'playwright.config.ts') })
+    expect(core.loadSecrets).not.toHaveBeenCalled()
+  })
+
+  it('loads when the register loaded another secret', async () => {
+    const dir = tempDir()
+    writeFile(dir, 'aws-secrets.config.json', JSON.stringify({ secretName: 'cfg/secret', region: 'eu-west-1' }))
+    process.env.AWS_SECRETS_JSON = JSON.stringify({ PWTEST_TOKEN: 'other' })
+    process.env.AWS_SECRETS_SOURCE = JSON.stringify(['eu-west-1', 'cfg/other'])
+    core.loadSecrets.mockResolvedValue({ PWTEST_TOKEN: 'v1' })
+    await globalSetup({ configFile: path.join(dir, 'playwright.config.ts') })
+    expect(core.loadSecrets).toHaveBeenCalledTimes(1)
+  })
+
   it('fails with a clear message when the configuration is missing', async () => {
     const dir = tempDir()
     await expect(globalSetup({ configFile: path.join(dir, 'playwright.config.js') })).rejects.toThrow(/"secretName" is missing/)

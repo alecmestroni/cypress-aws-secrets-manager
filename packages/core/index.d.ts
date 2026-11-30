@@ -27,7 +27,7 @@ export interface CoreOptions {
   kmsKeyId?: string
   /** Folder of the local copy, relative to baseDir or absolute. The local copy wins over AWS. */
   localDir?: string
-  /** Base of the relative paths. Default process.cwd(). */
+  /** Where the search for the configuration file starts, and the base of relative paths. Default process.cwd(). */
   baseDir?: string
   /** Hides the progress lines. Status lines, warnings and errors still print. */
   silent?: boolean
@@ -70,6 +70,9 @@ export const ENV_OPTIONS: Readonly<Record<string, keyof CoreOptions>>
 /** The variable that holds the whole secret as JSON, for the child processes. */
 export const JSON_VARIABLE: 'AWS_SECRETS_JSON'
 
+/** The variable that names the secret in AWS_SECRETS_JSON: its region and name, never a value. */
+export const SOURCE_VARIABLE: 'AWS_SECRETS_SOURCE'
+
 export interface ResolveEnvironment {
   /** Default process.env. */
   env?: Record<string, string | undefined>
@@ -77,6 +80,9 @@ export interface ResolveEnvironment {
 
 /**
  * Merges the configuration file, the options passed in code and the environment, in that order.
+ * The file is the first one found in baseDir, then in each parent folder up to the repository root (the folder
+ * with .git). Outside a repository, the search stops at the nearest folder with package.json, else at baseDir.
+ * A relative path in a file of a parent folder starts from that folder.
  * Validates secretName, region and strategy. baseDir becomes absolute.
  */
 export function resolveOptions(options?: Partial<CoreOptions>, environment?: ResolveEnvironment): Promise<CoreOptions>
@@ -84,14 +90,44 @@ export function resolveOptions(options?: Partial<CoreOptions>, environment?: Res
 export interface PublishOptions extends ResolveEnvironment {
   /** Replace variables that someone else set. Default false. */
   override?: boolean
+  /** The options that named the secret. Without it, AWS_SECRETS_SOURCE is removed, and no child process reuses the secret. */
+  source?: Pick<CoreOptions, 'secretName' | 'region'>
+  /** Unsafe key names to put in the environment all the same, such as ['NODE_OPTIONS']. See isUnsafeEnvName. */
+  allowUnsafeKeys?: string[]
 }
 
 /**
- * Puts the string values in the environment and the whole secret in AWS_SECRETS_JSON.
+ * Puts each value in the environment as text, and the whole secret in AWS_SECRETS_JSON.
+ * A number or a boolean gives its text, an object or an array its JSON. A null value stays out.
  * A variable that still holds the value published last, also by a parent process, is refreshed.
- * Returns the names of the skipped keys: invalid names, and variables that someone else set.
+ * Returns the names of the skipped keys: invalid names, unsafe names that allowUnsafeKeys does not list,
+ * and variables that someone else set to another value. A skipped key stays in AWS_SECRETS_JSON.
  */
 export function publishToEnv(secrets: Secrets, options?: PublishOptions): string[]
+
+/**
+ * True for a name that makes Node, npm, bash and sh, git or the system loader run code that the value names:
+ * NODE_OPTIONS, NODE_PATH, BASH_ENV, SHELLOPTS, BASHOPTS, PS4, GIT_SSH, GIT_SSH_COMMAND, GIT_PROXY_COMMAND,
+ * GIT_EXTERNAL_DIFF, GIT_ASKPASS, GIT_EXEC_PATH, GIT_TEMPLATE_DIR, GIT_EDITOR, GIT_SEQUENCE_EDITOR, GIT_PAGER, EDITOR,
+ * VISUAL, PAGER, SSH_ASKPASS, PATH, LD_PRELOAD, LD_LIBRARY_PATH, LD_AUDIT, and every name that starts with
+ * NPM_CONFIG_, DYLD_, BASH_FUNC_ or GIT_CONFIG, in any case.
+ * Other programs read other names: the list cannot be complete.
+ */
+export function isUnsafeEnvName(name: string): boolean
+
+/** True when this process or a parent process published the secret of the same name and region. */
+export function hasSecretsFor(source: Partial<Pick<CoreOptions, 'secretName' | 'region'>> | undefined, environment?: ResolveEnvironment): boolean
+
+export type LoadSyncResult =
+  | { reused: true }
+  | { reused: false; secrets: Secrets; options: Omit<CoreOptions, 'logger'> & Record<string, unknown> }
+
+/**
+ * Resolves the options and loads the secret in a child Node process, and waits for it.
+ * reused is true when this process or a parent process already published the secret of the same name and region.
+ * The options cannot hold a logger. Publishing stays with the caller.
+ */
+export function loadSync(options?: Omit<Partial<CoreOptions>, 'logger'> & { logger?: never } & Record<string, unknown>): LoadSyncResult
 
 /** The secrets of this process, else the parsed AWS_SECRETS_JSON, else undefined. */
 export function readSecrets(environment?: ResolveEnvironment): Secrets | undefined

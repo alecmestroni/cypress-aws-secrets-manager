@@ -47,8 +47,8 @@ Managing secrets securely and efficiently is crucial for any application. This p
 
 Version 3 moves the AWS logic into [`aws-secrets-manager-core`](https://www.npmjs.com/package/aws-secrets-manager-core), which this plugin installs for you. Your `cypress.config.js`, the functions, the `updateSecret` task and the environment variables stay the same. Two things change:
 
-- Node 20 or later.
-- The login scripts ship in `aws-secrets-manager-core`, and `aws_authenticate.sh` no longer downloads anything. A copy of `aws_authenticate.sh` made up to 2.3.4 stops with the migration steps.
+- Node 22 or later.
+- The login scripts ship in `aws-secrets-manager-core`, and `aws_authenticate.sh` no longer downloads its login script. A copy of `aws_authenticate.sh` made up to 2.3.4 stops with the migration steps when bash runs it.
 
 Read [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md) for the steps, and the [changelog](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/CHANGELOG.md) for the fixes. The same secrets are now also available for [Mocha](https://www.npmjs.com/package/mocha-aws-secrets-manager) and [Playwright](https://www.npmjs.com/package/playwright-aws-secrets-manager).
 
@@ -56,12 +56,6 @@ Read [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/
 
 ```shell
 $ npm install cypress-aws-secrets-manager --save-dev
-```
-
-or as a global module
-
-```shell
-$ npm install -g cypress-aws-secrets-manager
 ```
 
 ## Cypress compatibility
@@ -75,11 +69,11 @@ What depends on your Cypress version is only how the secrets are read inside the
 | >= 15.10.0 | `cy.env()` (recommended, the only option from Cypress 16)              |
 | < 15.10.0  | `Cypress.env()` (deprecated in Cypress 15.10.0, removed in Cypress 16) |
 
-The plugin is tested against Cypress 15.10.0 (the first release with `cy.env()`) and the latest Cypress release. See [Reading secrets in your tests](#reading-secrets-in-your-tests).
+The plugin is tested against Cypress 15.10.0 (the first release with `cy.env()`) and 15.21.2, and a CI job follows the latest Cypress release. Before the 3.0.0 release, the end-to-end test also passed on Cypress 13.17.0, 14.5.4 and 16.4.0. See [Reading secrets in your tests](#reading-secrets-in-your-tests).
 
 ## Prerequisites
 
-- Node 20 or later.
+- Node 22 or later.
 - AWS CLI [Install/Update](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)
 - A user to SSO via [AWS Identity and Access Management](https://docs.aws.amazon.com/iam/).
 
@@ -182,6 +176,8 @@ A promise that resolves with the AWS Secrets Manager response if the secret is u
 
 When `AWS_SECRETS_LOCAL_DIR` is set, the local copy is updated too, so the next run does not load the old values.
 
+The task resolves its paths, such as the local copy folder and `pathToCredentials`, from the folder of the config file: the `__dirname` that the setup above passes to `getSecretFromAWS`. If you pass another folder to `getSecretFromAWS`, pass the same one to the task: `require("cypress-aws-secrets-manager/tasks")(on, config, folder)`.
+
 The same function is available in Node, outside a Cypress task:
 
 ```javascript
@@ -242,7 +238,7 @@ The main object required by this library is `AWS_SECRET_MANAGER_CONFIG`, which c
 | ------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------- |
 | `secretName`        | ✅ Yes                                                        | AWS secret name                                                            | —                                  |
 | `region`            | ✅ Yes                                                        | AWS Secrets Manager region                                                 | —                                  |
-| `profile`           | ❌ No                                                         | AWS SSO profile name                                                       | `'default'` profile                |
+| `profile`           | ❌ No                                                         | AWS SSO profile name, needed by the `profile` strategy                     | —                                  |
 | `kmsKeyId`          | Required only when updating a secret from another AWS account | AWS KMS key ID used for secret encryption                                  | —                                  |
 | `pathToCredentials` | ❌ No                                                         | Path to the credentials JSON file used by the `credentials` strategy, relative to the folder of `cypress.config.js` or absolute. Keep it outside your repository. | — |
 
@@ -250,7 +246,7 @@ The main object required by this library is `AWS_SECRET_MANAGER_CONFIG`, which c
 
 The next configurations are external to the `AWS_SECRET_MANAGER_CONFIG` because they can vary for the same project when executed locally and on CI. The variables within `AWS_SECRET_MANAGER_CONFIG` are more dependent on the execution environment.
 
-- If `profile` is set, the plugin will use the profile name specified inside the `AWS_SECRET_MANAGER_CONFIG` (if not specified, the default profile will be used).
+- If `profile` is set, the plugin will use the profile name specified inside the `AWS_SECRET_MANAGER_CONFIG`. The `profile` strategy fails without it. The `multi` strategy then goes on to the profile named `default`.
 - **AWS_SSO_STRATEGY**: `'profile'|'default'|'credentials'|'unset'|'multi'`
   - If `default` will use the default sso config.
   - If `credentials` will log with the AWS credentials in the file at `pathToCredentials`: **accessKeyId** and **secretAccessKey**, plus **sessionToken** for temporary credentials.
@@ -397,7 +393,7 @@ This solution simplifies running multiple test sequences without worrying about 
 
 The local files hold your secrets in clear text:
 
-- They are written readable by your user only (mode `0600`, folder `0700`).
+- They are written readable by your user only: mode `0600`, and `0700` for a folder that the plugin creates. A folder that exists keeps its mode.
 - Add the folder to your `.gitignore`, or set an absolute `AWS_SECRETS_LOCAL_DIR` outside the repository.
 - When `secretName` is a full ARN, the file is named after the secret name with its random suffix, for example `my-secret-AbCdEf.json`.
 
@@ -423,6 +419,8 @@ See [here](#overwrite-environment-variables-when-running-on-a-different-machine-
 
 ## Results
 
+The plugin writes these lines to stderr.
+
 ### Correct configuration
 
 ```shell
@@ -430,22 +428,20 @@ See [here](#overwrite-environment-variables-when-running-on-a-different-machine-
 
 Starting plugin: cypress-aws-secrets-manager
 
-AWS SSO strategy: profile
+AWS SSO strategy: "profile"
 
-1st attempt: Trying to login into AWS with profile: "AWS_PROFILE_NAME"
+1st attempt: Trying to retrieve secrets using profile: "AWS_PROFILE_NAME"
 
-AWS SDK credentials are set up correctly!
+√ AWS SDK credentials are set up correctly!
 
 Extracting secret from: "AWS Secrets Manager"
 
-secret: "{
-    "username": "*****",
-    "password": "*****"
-}"
+secrets: {
+ "username": "*****",
+ "password": "*****"
+}
 
-√ Secret loaded correctly from: "AWS_SECRET_NAME"
-
-====================================================================================================
+√ Secret loaded correctly from: < AWS_SECRET_NAME >
 ```
 
 ---
@@ -459,9 +455,7 @@ When you set `ENV_LOG_MODE: 'silent'`, the plugin omits detailed steps and inter
 
 Starting plugin: cypress-aws-secrets-manager
 
-√ Secret loaded correctly from: "AWS_SECRET_NAME"
-
-====================================================================================================
+√ Secret loaded correctly from: < AWS_SECRET_NAME >
 ```
 
 ---
@@ -475,10 +469,8 @@ Cypress started without plugin configurations
 ====================================================================================================
 
 Starting plugin: cypress-aws-secrets-manager
-√ Missing AWS_SECRET_MANAGER_CONFIG, continue without secrets!
 
-
-====================================================================================================
+⚠️  Missing awsSecretsManagerConfig in env variables. Continuing without secrets!
 ```
 
 ---
@@ -512,7 +504,7 @@ ERROR: The object MUST contain these mandatory properties: secretName,region
 ### Wrong credentials
 
 **Description**
-Your credentials are invalid
+Your credentials are invalid. The `multi` strategy tries four ways to log in, and the error lists the reason of each one.
 
 ```shell
 ====================================================================================================
@@ -521,86 +513,31 @@ Starting plugin: cypress-aws-secrets-manager
 
 AWS SSO strategy: "multi"
 
-1st attempt: Trying to login into AWS with profile: "AWS_PROFILE_NAME"
+1st attempt: Trying to retrieve secrets using profile: "AWS_PROFILE_NAME"
+1st attempt FAILED with ERROR: Could not load credentials from any providers
 
-2nd attempt: Trying to login into AWS with profile: "default"
+2nd attempt: Trying to retrieve secrets using profile: "default"
+2nd attempt FAILED with ERROR: Could not load credentials from any providers
 
-3rd attempt: Trying without specifying credentials
+3rd attempt: Trying to retrieve secrets using AWS credentials from environment variables
+3rd attempt FAILED with ERROR: Could not load credentials from any providers
 
-Incorrect plugin configuration!
-ERROR: Could not load credentials from any providers
+4th attempt: Trying to retrieve secrets using AWS credentials passed by user
+4th attempt FAILED with ERROR: The 'credentials' strategy needs the 'pathToCredentials' option
+
+⚠️  Incorrect plugin configuration!
+ERROR: All login attempts have been exhausted. Unable to log in using any supported credential strategy.
+profile: Could not load credentials from any providers
+default: Could not load credentials from any providers
+unset: Could not load credentials from any providers
+credentials: The 'credentials' strategy needs the 'pathToCredentials' option
 
 ====================================================================================================
 ```
 
----
-
-### Adding Secrets Example
-
-**Initial Secret on AWS**:
-
-```json
-{
-  "dbUsername": "admin",
-  "apiKey": "someAPIKey"
-}
-```
-
-**Cypress Test**:
-
-```javascript
-// spec.cy.js
-describe("Adding Secrets", () => {
-  it("should add a new dbPassword", () => {
-    cy.task("updateSecret", { dbPassword: "oldSecurePassword456!" })
-  })
-})
-```
-
-**Resulting Secret**:
-
-```json
-{
-  "dbUsername": "admin",
-  "dbPassword": "oldSecurePassword456!",
-  "apiKey": "someAPIKey"
-}
-```
+The plugin then prints the same reasons once more, and Cypress stops with the error.
 
 ---
-
-### Updating Secrets Example
-
-**Current Secret on AWS**:
-
-```json
-{
-  "dbUsername": "admin",
-  "dbPassword": "oldSecurePassword456!",
-  "apiKey": "someAPIKey"
-}
-```
-
-**Cypress Test**:
-
-```javascript
-// spec.cy.js
-describe("Updating Secrets", () => {
-  it("should update the dbPassword", () => {
-    cy.task("updateSecret", { dbPassword: "newSecurePassword456!" })
-  })
-})
-```
-
-**Resulting Secret**:
-
-```json
-{
-  "dbUsername": "admin",
-  "dbPassword": "newSecurePassword456!",
-  "apiKey": "someAPIKey"
-}
-```
 
 ## Best Practices for AWS Login
 
@@ -609,13 +546,13 @@ When working with AWS, particularly in environments like development and testing
 The login scripts ship in the npm package `aws-secrets-manager-core`, which this plugin installs. Each method has two scripts:
 
 - `aws_authenticate.sh` holds your settings. Copy it into your project once, fill it in, and commit it.
-- The login script stays in `node_modules`. Your `aws_authenticate.sh` runs the one of the installed package, so `npm update` brings its fixes. Nothing is downloaded at run time.
+- The login script stays in `node_modules`. Your `aws_authenticate.sh` runs the one of the installed package, so `npm update` brings its fixes. The login script is not downloaded at run time.
 
 Node finds the installed package from the folder of your `aws_authenticate.sh`, so the file can stay in a subfolder of your project. Read the scripts before the first run, because they run with your AWS credentials. Run them with `bash`, not `sh`.
 
 **Note**: **Make sure to add your specific credentials and configuration inside `aws_authenticate.sh`.**
 
-**Warning**: the `credentials` method of the assume-role script rewrites `~/.aws/credentials` with only the `[default]` profile. Back the file up, or choose the `export` method.
+**Note**: the `credentials` method of the assume-role script replaces the `[default]` profile of `~/.aws/credentials` and keeps your other profiles.
 
 ### AWS SSO (Single Sign-On)
 
@@ -639,7 +576,7 @@ cp node_modules/aws-secrets-manager-core/sh/assume_role/aws_authenticate.sh .
 - [**aws_authenticate.sh**](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/sh/assume_role/aws_authenticate.sh) sets the role, the profiles and the accounts, and starts the installed `aws_assume_role.sh`.
 - [**aws_assume_role.sh**](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/packages/core/sh/assume_role/aws_assume_role.sh) verifies your role assumption, and logs you in if needed.
 
-A copy of `aws_authenticate.sh` made up to version 2.3.4 downloads its login script from GitHub at every run. Such a copy now stops and prints the migration steps: see [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md#login-scripts).
+A copy of `aws_authenticate.sh` made up to version 2.3.4 downloads its login script from GitHub at every run. Such a copy now stops and prints the migration steps when bash runs it: see [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md#login-scripts).
 
 ### Integrating with `package.json`
 
@@ -670,7 +607,7 @@ npm run cy:open
 
 #### Storing `AWS_SECRET_MANAGER_CONFIG`
 
-The `AWS_SECRET_MANAGER_CONFIG` should now be stored as a Cypress environment variable inside `config.env` instead of directly in `config`. Additionally, its name has changed from `awsSecretManagerConfig` to `AWS_SECRET_MANAGER_CONFIG` (although `awsSecretManagerConfig` is still valid).
+The `AWS_SECRET_MANAGER_CONFIG` should now be stored as a Cypress environment variable inside `config.env` instead of directly in `config`. Additionally, its name has changed from `awsSecretsManagerConfig` to `AWS_SECRET_MANAGER_CONFIG` (the old name still works).
 
 #### Library Import in `setupNodeEvents`
 

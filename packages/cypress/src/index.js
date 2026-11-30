@@ -1,4 +1,5 @@
-const chalk = require('chalk')
+// The colors follow stderr, where the core logger writes.
+const chalk = require('chalk').stderr
 const core = require('aws-secrets-manager-core')
 
 const MANDATORY_KEYS = ['secretName', 'region']

@@ -1,0 +1,3 @@
+# The login scripts run in bash, also in a Windows checkout, where Git would write CRLF: every text
+# file keeps LF.
+* text=auto eol=lf

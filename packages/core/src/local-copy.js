@@ -15,18 +15,30 @@ const createFilePath = (directory, secretName) => {
   return filePath
 }
 
-// The local copy holds the secrets in clear text: only the owner may read it.
+// The local copy holds the secrets in clear text: only the owner may read it. A copy that an older
+// version wrote can be readable by every user, so it is restricted before the new values go in.
 const writeSecretsToFile = (jsonFilePath, secrets) => {
   const directory = path.dirname(jsonFilePath)
   if (!fs.existsSync(directory)) {
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
   }
+  if (fs.existsSync(jsonFilePath)) fs.chmodSync(jsonFilePath, 0o600)
   fs.writeFileSync(jsonFilePath, JSON.stringify(secrets, null, 1), { mode: 0o600 })
   fs.chmodSync(jsonFilePath, 0o600)
 }
 
+// A copy that an older version wrote can be readable by every user. A read is the first chance to fix it.
+// It fails without harm on a file of another user or on a read-only disk. Windows has no such mode bits.
+const restrictToOwner = (jsonFilePath) => {
+  if (process.platform === 'win32') return
+  try {
+    if ((fs.statSync(jsonFilePath).mode & 0o077) !== 0) fs.chmodSync(jsonFilePath, 0o600)
+  } catch {}
+}
+
 // A JSON.parse error quotes its input, so the messages never pass it on.
 const getLocalSecrets = (jsonFilePath) => {
+  restrictToOwner(jsonFilePath)
   let jsonData
   try {
     jsonData = fs.readFileSync(jsonFilePath, 'utf8')

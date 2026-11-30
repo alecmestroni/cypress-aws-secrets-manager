@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks what the stub received. Usage: node assert-stub.js <log> <state> <secret> <gets> <updates> '<merged json>'
-// gets is a minimum, updates is exact. merged is a subset the stored secret must hold.
+// gets is a minimum, or exact with a leading "=". updates is exact. merged is a subset the stored secret must hold.
 const fs = require('node:fs')
 
 const [logFile, stateFile, secret, gets, updates, merged] = process.argv.slice(2)
@@ -10,8 +10,12 @@ const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, '
 const stored = state[secret] ? JSON.parse(state[secret]) : {}
 const expected = JSON.parse(merged)
 
+const exact = gets.startsWith('=')
+const wanted = Number(exact ? gets.slice(1) : gets)
+const got = count('GetSecretValue')
+
 const checks = {
-  [`GetSecretValue reached the stub (${count('GetSecretValue')} >= ${gets})`]: count('GetSecretValue') >= Number(gets),
+  [`GetSecretValue reached the stub (${got} ${exact ? '==' : '>='} ${wanted})`]: exact ? got === wanted : got >= wanted,
   [`UpdateSecret reached the stub (${count('UpdateSecret')} == ${updates})`]: count('UpdateSecret') === Number(updates),
   // Names only: a value never goes to the output.
   [`the stored secret holds the merged keys (${Object.keys(stored).join(',') || 'none'})`]: Object.entries(expected).every(([key, value]) => stored[key] === value)

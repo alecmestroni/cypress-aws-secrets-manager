@@ -9,6 +9,10 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
+    "./register": {
+      "types": "./register.d.ts",
+      "default": "./register.js"
+    },
     "./global-setup": {
       "types": "./global-setup.d.ts",
       "default": "./global-setup.js"
@@ -25,7 +29,9 @@
     "global-setup.js",
     "global-setup.d.ts",
     "test.js",
-    "test.d.ts"
+    "test.d.ts",
+    "register.js",
+    "register.d.ts"
   ],
   "scripts": {
     "test": "jest"
@@ -56,7 +62,7 @@
   "author": "alec-js",
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "dependencies": {
     "aws-secrets-manager-core": "^1.0.0"
