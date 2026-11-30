@@ -98,6 +98,10 @@ If a script or a test of yours matches the text that the plugin prints, check th
   `The local copy "<path>" must hold a JSON object of key/value pairs`.
 - The update log no longer prints `kmsKeyId: undefined` when you do not set a KMS key.
 - When every `multi` attempt fails, the error lists the reason of each attempt.
+- The warning for a missing configuration names the documented key:
+  `⚠️  Missing AWS_SECRET_MANAGER_CONFIG in env variables. Continuing without secrets!`
+- An `AWS_SECRET_MANAGER_CONFIG` that is text, not an object, fails with
+  `AWS_SECRET_MANAGER_CONFIG must be an object with secretName and region, such as {"secretName":"my-team/e2e","region":"eu-west-1"}`.
 - The login scripts stop on an environment name with a character other than a letter, a digit or `_`:
   `❌ Invalid environment name "<name>". Use letters, digits and _ only, for example: test`.
 - In suffix mode, the assume-role script says that the identifier must end with a suffix:
@@ -126,8 +130,9 @@ all. These ones can change what you see:
 - **A plaintext secret**, or a JSON value that is not an object, fails with a clear error. The
   message never quotes the value.
 - **Silent mode** (`ENV_LOG_MODE=silent`) also hides the progress lines.
-- **The log lines** go to stderr, not stdout. A terminal shows them as before. A script that reads them
-  from stdout must also read stderr, for example with `2>&1`.
+- **The log lines** go to the same streams as in 2.x: the progress and status lines to stdout, the
+  warnings and errors to stderr. 3.0.0 sent every line to stderr, and 3.0.1 goes back to the 2.x
+  streams.
 - **The local copy** is owner-only: the file gets mode 0600, and a folder that the plugin creates gets
   0700. A secret name cannot place it outside `AWS_SECRETS_LOCAL_DIR`. A copy that 2.x wrote becomes
   owner-only at its next read.

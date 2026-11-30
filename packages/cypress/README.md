@@ -45,8 +45,9 @@ engine, [`aws-secrets-manager-core`](https://www.npmjs.com/package/aws-secrets-m
    machine, and every terminal uses it.
 2. You run Cypress as usual. In `setupNodeEvents`, before the first test, the plugin reads the latest
    version of the secret and merges each key into `config.env`.
-3. Your tests read the values with `cy.env()`. The values stay in the Node process of Cypress, and the
-   logs print the key names only.
+3. Your tests read the values with `cy.env()`. The values stay in the Node process of Cypress until a
+   test asks for them, and the logs print the key names only. On Cypress 15.x, this needs
+   `allowCypressEnv: false`: see [Read the secrets in your tests](#read-the-secrets-in-your-tests).
 
 ## Upgrading to version 3
 
@@ -57,8 +58,8 @@ The upgrade takes three steps:
 3. If you use the login scripts, replace your `aws_authenticate.sh`. A copy made up to 2.3.4 stops and
    prints the migration steps.
 
-Your `cypress.config.js`, `getSecretFromAWS`, `updateSecret`, the `updateSecret` task and every setting
-stay the same. The log lines go to stderr, and the TypeScript types are stricter.
+Your `cypress.config.js`, `getSecretFromAWS`, the `updateSecret` task and every setting stay the same.
+The TypeScript types are stricter, and the package also exports `updateSecret`, to call in Node.
 [MIGRATION.md](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md) gives
 the steps and every change that you can see, and the
 [changelog](https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/CHANGELOG.md) lists the
@@ -133,8 +134,9 @@ aws sso login --profile my-sso-profile
 ## Read the secrets in your tests
 
 Read the values with the asynchronous [`cy.env()`](https://docs.cypress.io/api/commands/env) command,
-from Cypress 15.10.0. The values stay in the Node process until a test asks for them, and the Command
-Log shows the key names only:
+from Cypress 15.10.0. The Command Log shows the key names only. The values stay in the Node process
+until a test asks for them: on Cypress 16 always, on Cypress 15.x only with `allowCypressEnv: false`.
+Without it, `Cypress.env()` still gives every value to the browser.
 
 ```js
 // spec.cy.js
@@ -186,13 +188,18 @@ The plugin reads four settings from `config.env`:
 | --- | --- | --- |
 | `secretName` | Yes | The secret name, or its full ARN. |
 | `region` | Yes | The AWS region of the secret. |
-| `profile` | No | The AWS profile of the `profile` strategy, usually an AWS SSO profile. |
+| `profile` | No | The AWS SSO profile of the `profile` strategy. |
 | `pathToCredentials` | No | The file of the `credentials` strategy. See [Credentials file](#credentials-file). |
 | `kmsKeyId` | No | The KMS key that `updateSecret` sends with the new value. Needed for a secret of another AWS account. |
 
 - A relative path, in `AWS_SECRETS_LOCAL_DIR` or `pathToCredentials`, starts from the folder that you
   pass to `getSecretFromAWS`: the folder of `cypress.config.js` in the quick start.
-- The old name `awsSecretsManagerConfig` still works.
+- The old name `awsSecretsManagerConfig` still works. When both names are set,
+  `AWS_SECRET_MANAGER_CONFIG` wins, so a value on the command line wins over the old name in the
+  configuration file.
+- `AWS_SECRET_MANAGER_CONFIG` is an object. `--env AWS_SECRET_MANAGER_CONFIG=my-team/e2e` gives text,
+  and Cypress stops with a clear error: pass JSON, such as
+  `--env 'AWS_SECRET_MANAGER_CONFIG={"secretName":"my-team/e2e","region":"eu-west-1"}'`.
 - The plugin reads its settings from `config.env` only. It does not read `aws-secrets.config.js`, the
   file of the Mocha and Playwright packages.
 
@@ -244,11 +251,17 @@ npx cypress run --env AWS_SSO_STRATEGY=unset,AWS_SECRETS_LOCAL_DIR=.secrets
 
 | Strategy | Where the credentials come from |
 | --- | --- |
-| `profile` | The AWS profile in `profile`. |
-| `default` | The AWS profile named `default`. |
-| `unset` | The default credential chain of the AWS SDK: the `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` variables, `AWS_PROFILE`, the shared AWS files, then a container or instance role. Use it on CI. |
+| `profile` | The AWS SSO profile in `profile`. |
+| `default` | The AWS SSO profile named `default`. |
+| `unset` | The default credential chain of the AWS SDK: the profile in `AWS_PROFILE` when it is set, else the `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` variables, then the shared AWS files, then a container or instance role. It reads every profile type. Use it on CI. |
 | `credentials` | The file in `pathToCredentials`. |
 | `multi` (default) | Tries `profile`, `default`, `unset`, then `credentials`, and stops at the first that works. When all fail, the error gives the reason of each one. |
+
+- `profile` and `default` read AWS SSO profiles only, as in 2.x. For a profile with keys, a role or a
+  `credential_process`, use `unset` and set `AWS_PROFILE` to the profile name.
+- `multi` moves on after any error, also when the login works and the secret does not exist. A later
+  attempt can then read the secret with other credentials. Set the strategy to see the AWS error of one
+  login.
 
 ### Credentials file
 
@@ -301,6 +314,9 @@ only when needed, then runs your command:
    cp node_modules/aws-secrets-manager-core/sh/sso/aws_authenticate.sh .
    ```
 
+   With pnpm, run `pnpm add -D aws-secrets-manager-core` first: pnpm puts only your direct
+   dependencies at the top of `node_modules`.
+
 2. Fill in your settings in the copy, `AWS_PROFILE_<ENV>` and `ACCOUNT_ID_<ENV>` for each
    environment, and commit it.
 3. Start Cypress through it:
@@ -315,7 +331,9 @@ only when needed, then runs your command:
    ```
 
 The first argument names the environment: `test` picks `AWS_PROFILE_TEST` and `ACCOUNT_ID_TEST`. Use
-letters, digits and `_` only.
+letters, digits and `_` only. The second argument is the command, as one argument. The script splits it
+on spaces and runs the words without a shell: quotes inside the command, `&&` and `VAR=value` do not
+work. Put such a command in an npm script, and pass `"npm run <script>"`.
 
 - Your copy holds only your settings. It runs the login script of the installed package, so
   `npm update` brings its fixes. Nothing is downloaded at run time.
@@ -330,13 +348,16 @@ gives all the details: the assume-role settings, the tools that the scripts inst
 
 ```js
 // spec.cy.js
-cy.task('updateSecret', { apiKey: 'new-value' }).then((response) => {
-  cy.log(JSON.stringify(response))
-})
+cy.task('updateSecret', { apiKey: 'new-value' }, { log: false })
 ```
 
+- Pass `{ log: false }`, or the Command Log, the screenshots and the videos show the new values. Do not
+  log the response either: its ARN holds the AWS account ID.
 - The task merges the values into the stored secret, and returns the response of AWS. It adds a new
-  key, or changes the value of a key that exists.
+  key, or changes the value of a key that exists. The keys that you do not change keep their stored
+  text, numbers too.
+- The updates of one secret run one at a time on one machine. Two machines that update the same secret
+  at the same time can still lose one of the merges, such as two CI jobs.
 - With `AWS_SECRETS_LOCAL_DIR`, it also rewrites the local copy, so the next run does not load the old
   values.
 - The running Cypress session keeps the values that it loaded. The next run reads the new ones.
@@ -392,7 +413,8 @@ environment, so it prints more lines. Each run reads the secret again, as on you
 
 ## What you see
 
-The plugin writes its lines to stderr. A load:
+As in 2.x, the plugin writes its progress and status lines to stdout, and the warnings and errors to
+stderr. A load:
 
 ```text
 ====================================================================================================
@@ -437,7 +459,7 @@ ERROR: The AWS SSO session of profile "my-sso-profile" has ended. Log in again w
 **No `AWS_SECRET_MANAGER_CONFIG`.** Cypress runs without secrets:
 
 ```text
-⚠️  Missing awsSecretsManagerConfig in env variables. Continuing without secrets!
+⚠️  Missing AWS_SECRET_MANAGER_CONFIG in env variables. Continuing without secrets!
 ```
 
 **`secretName` or `region` is missing.** Cypress stops:
@@ -489,7 +511,9 @@ When one of the attempts finds an AWS SSO session that has ended, the error says
 ## Security notes
 
 - The plugin never prints a secret value: not in the logs, not in an error message.
-- Read the secrets with `cy.env()`, so they stay in Node, and type them with `{ log: false }`.
+- Read the secrets with `cy.env()`, so they stay in Node, and type them with `{ log: false }`. On
+  Cypress 15.x, set `allowCypressEnv: false`.
+- Pass `{ log: false }` to the `updateSecret` task too.
 - The local copy holds the secret in clear text: keep it out of Git.
 - Keep credentials files outside the repository. Prefer AWS SSO profiles.
 - Give write access to the secret only to people you trust: every test run loads what it holds.
