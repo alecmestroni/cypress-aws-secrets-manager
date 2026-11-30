@@ -180,7 +180,7 @@ describe('an update after an update of this machine', () => {
     await withSecretLock(options, ({ save }) => save({ versionId: 'v1', createdDate: 1 }))
     await sleep(5)
 
-    expect(await withSecretLock(options, ({ last }) => last)).toBeUndefined()
+    expect(await withSecretLock(options, ({ last }) => last())).toBeUndefined()
   })
 })
 

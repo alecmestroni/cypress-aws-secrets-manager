@@ -19,11 +19,12 @@ const writeAll = (fd, text) => {
 
 async function load() {
   const options = await resolveOptions(JSON.parse(fs.readFileSync(0, 'utf8') || '{}'))
-  if (hasSecretsFor(options)) return { ok: true, reused: true }
-  const secrets = await require('./aws').loadSecrets(options)
-  // A function cannot cross the process boundary, and the parent has its own console. The ARN that AWS gave tells
-  // the parent which secret a name is, so a later update by ARN refreshes it.
+  // A function cannot cross the process boundary, and the parent has its own console. A reuse sends the options
+  // too: the parent can then publish the secret again with its own override and allowUnsafeKeys.
   const { logger, ...plain } = options
+  if (hasSecretsFor(options)) return { ok: true, reused: true, options: plain }
+  const secrets = await require('./aws').loadSecrets(options)
+  // The ARN that AWS gave tells the parent which secret a name is, so a later update by ARN refreshes it.
   return { ok: true, reused: false, secrets, options: plain, arn: resolvedArnOf(options) }
 }
 

@@ -46,12 +46,15 @@ const toEnvValue = (value) => {
   return undefined
 }
 
-// A name gives [region, name], and [region, name, ARN] once AWS gave its ARN. An ARN gives [region, null, ARN].
-// Undefined when the source names no secret.
+// A name gives [region, name], and [region, name, ARN] once AWS gave its ARN. An ARN gives [region, null, ARN], and
+// [region, null, ARN, ARN as written] when AWS gave another ARN. Undefined when the source names no secret.
 const sourceId = (source) => {
   const reference = referenceOf(source)
   if (!reference) return undefined
-  if (reference.name === undefined) return JSON.stringify([parseArn(reference.arn)?.region ?? null, null, reference.arn])
+  if (reference.name === undefined) {
+    const id = [parseArn(reference.arn)?.region ?? null, null, reference.arn]
+    return JSON.stringify(reference.written === reference.arn ? id : [...id, reference.written])
+  }
   return JSON.stringify(reference.arn ? [reference.region, reference.name, reference.arn] : [reference.region, reference.name])
 }
 
@@ -65,10 +68,11 @@ const publishedReference = (env = process.env) => {
     return undefined
   }
   if (!Array.isArray(parsed)) return undefined
-  const [region, name, arn] = parsed
+  const [region, name, arn, written] = parsed
   const known = typeof arn === 'string' ? arn : undefined
   if (typeof region === 'string' && typeof name === 'string') return { region, name, arn: known ?? resolvedArnOf({ secretName: name, region }) }
-  return name === null && known ? { arn: known } : undefined
+  if (name !== null || !known) return undefined
+  return { arn: known, written: typeof written === 'string' && parseArn(written) ? written : known }
 }
 
 const parsesToObject = (raw) => {

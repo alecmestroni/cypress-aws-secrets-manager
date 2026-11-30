@@ -88,6 +88,18 @@ describe('loadSync', () => {
     expect(output).not.toContain('Secret loaded correctly')
   })
 
+  // A wrapper publishes the reused secret again when its own call asks for override or for unsafe keys.
+  it('gives the resolved options with a reuse, without the logger', () => {
+    const root = makeRepo({ override: true })
+    fs.rmSync(path.join(root, '.secrets'), { recursive: true })
+    const env = { [JSON_VARIABLE]: JSON.stringify(SECRET), [SOURCE_VARIABLE]: JSON.stringify(SOURCE) }
+    const code = `const reply = core.loadSync({ allowUnsafeKeys: ['NODE_OPTIONS'] })
+const { override, allowUnsafeKeys, secretName } = reply.options ?? {}
+console.log('RESULT ' + JSON.stringify({ reused: reply.reused, secrets: 'secrets' in reply, override, allowUnsafeKeys, secretName, logger: 'logger' in (reply.options ?? {}) }))`
+    const { reply } = run(code, { cwd: root, env })
+    expect(reply).toEqual({ reused: true, secrets: false, override: true, allowUnsafeKeys: ['NODE_OPTIONS'], secretName: 'team/app', logger: false })
+  })
+
   it('loads again when the inherited secret is another one', () => {
     const root = makeRepo()
     const env = { [JSON_VARIABLE]: JSON.stringify({ OTHER: 'x' }), [SOURCE_VARIABLE]: JSON.stringify(['eu-west-2', 'team/other']) }

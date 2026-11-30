@@ -54,11 +54,17 @@ export interface CoreOptions {
 
 export type Secrets = Record<string, unknown>
 
+/** Each option optional. undefined counts as not set, as at run time: the value of the file or the environment stays. */
+export type OptionalOptions<T> = { [K in keyof T]?: T[K] | undefined }
+
 /** Loads the secret, from the local copy when there is one. Writes the local copy after a fetch. */
 export function loadSecrets(options: CoreOptions): Promise<Secrets>
 
-/** Merges values into the stored secret, and into the local copy when localDir is set. */
-export function updateSecret(options: CoreOptions, values: Secrets): Promise<UpdateSecretCommandOutput>
+/**
+ * Merges values into the stored secret, and into the local copy when localDir is set. values is a plain object, also
+ * one that an interface types. At run time, a list or the object of a class is refused.
+ */
+export function updateSecret(options: CoreOptions, values: object): Promise<UpdateSecretCommandOutput>
 
 export interface CoreLogger {
   log(...args: unknown[]): void
@@ -70,7 +76,7 @@ export interface CoreLogger {
 export function createLogger(options?: { logger?: Logger | undefined; silent?: boolean | undefined }): CoreLogger
 
 /** Throws when a key is missing. The log names the keys only, never a value. */
-export function checkOnMandatoryKeys(object: object | undefined, mandatoryKeys: string[], log?: CoreLogger): void
+export function checkOnMandatoryKeys(object: object | undefined, mandatoryKeys: readonly string[], log?: CoreLogger): void
 
 export function isPlainObject(value: unknown): value is Record<string, unknown>
 
@@ -102,7 +108,12 @@ export interface ResolveEnvironment {
  * A relative path in a file of a parent folder starts from that folder.
  * Validates secretName, region and strategy, and the type of each option. baseDir becomes absolute.
  */
-export function resolveOptions(options?: Partial<ResolvedOptions>, environment?: ResolveEnvironment): Promise<ResolvedOptions>
+export function resolveOptions(options?: ResolveOptionsInput, environment?: ResolveEnvironment): Promise<ResolvedOptions>
+
+/** What resolveOptions takes: each option of ResolvedOptions, optional. The list of unsafe keys can be readonly. */
+export type ResolveOptionsInput = OptionalOptions<Omit<ResolvedOptions, 'allowUnsafeKeys'>> & {
+  allowUnsafeKeys?: readonly string[] | undefined
+}
 
 /** The options of resolveOptions: also the publishToEnv options of the same configuration file. */
 export interface ResolvedOptions extends CoreOptions {
@@ -126,7 +137,7 @@ export interface PublishOptions extends ResolveEnvironment {
   /** The options that named the secret. Without it, AWS_SECRETS_SOURCE is removed, and no child process reuses the secret. */
   source?: Pick<CoreOptions, 'secretName' | 'region'> | undefined
   /** Unsafe key names to put in the environment all the same, such as ['NODE_OPTIONS']. See isUnsafeEnvName. */
-  allowUnsafeKeys?: string[] | undefined
+  allowUnsafeKeys?: readonly string[] | undefined
 }
 
 /**
@@ -136,7 +147,7 @@ export interface PublishOptions extends ResolveEnvironment {
  * Returns the names of the skipped keys: invalid names, unsafe names that allowUnsafeKeys does not list,
  * and variables that someone else set to another value. A skipped key stays in AWS_SECRETS_JSON.
  */
-export function publishToEnv(secrets: Secrets, options?: PublishOptions): string[]
+export function publishToEnv(secrets: object, options?: PublishOptions): string[]
 
 /**
  * True for a name that makes Node, npm, bash and sh, git or the system loader run code that the value names:
@@ -152,18 +163,20 @@ export function isUnsafeEnvName(name: string): boolean
  * True when this process or a parent process published the same secret. Two names are the same in the same region.
  * An ARN is the same only as the ARN that AWS gave for the other call: a name can be a secret of another account.
  */
-export function hasSecretsFor(source: Partial<Pick<CoreOptions, 'secretName' | 'region'>> | undefined, environment?: ResolveEnvironment): boolean
+export function hasSecretsFor(source: OptionalOptions<Pick<CoreOptions, 'secretName' | 'region'>> | undefined, environment?: ResolveEnvironment): boolean
 
 export type LoadSyncResult =
-  | { reused: true }
+  | { reused: true; options?: Omit<ResolvedOptions, 'logger'> & Record<string, unknown> }
   | { reused: false; secrets: Secrets; options: Omit<ResolvedOptions, 'logger'> & Record<string, unknown> }
 
 /**
  * Resolves the options and loads the secret in a child Node process, and waits for it.
  * reused is true when this process or a parent process already published the same secret: see hasSecretsFor.
+ * A reuse also gives the resolved options, so the caller can publish the secret again with its own override and
+ * allowUnsafeKeys. Inside its own child process, loadSync resolves nothing and gives no options.
  * The options cannot hold a logger. Publishing stays with the caller.
  */
-export function loadSync(options?: Omit<Partial<CoreOptions>, 'logger'> & { logger?: never } & Record<string, unknown>): LoadSyncResult
+export function loadSync(options?: Omit<OptionalOptions<CoreOptions>, 'logger'> & { logger?: never } & Record<string, unknown>): LoadSyncResult
 
 /** The secrets of this process, else the parsed AWS_SECRETS_JSON, else undefined. */
 export function readSecrets(environment?: ResolveEnvironment): Secrets | undefined

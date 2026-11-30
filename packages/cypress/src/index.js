@@ -7,10 +7,14 @@ const CONFIG_KEY = 'AWS_SECRET_MANAGER_CONFIG'
 // The core sets it on an error whose block it printed already.
 const REPORTED = Symbol.for('aws-secrets-manager-core.reported')
 
+// The core colors its lines for stderr. A stdout that takes no colors, such as a file, gets them without the codes.
+const COLOR_CODES = /\u001b\[[0-9;]*m/g
+const forStdout = (args) => (chalk.level > 0 ? args : args.map((arg) => (typeof arg === 'string' ? arg.replace(COLOR_CODES, '') : arg)))
+
 // As in 2.x: the progress goes to stdout, the warnings and the errors to stderr. Cypress marks
 // or reorders the lines of a plugin on stderr.
 const toConsole = {
-  log: (...args) => console.log(...args),
+  log: (...args) => console.log(...forStdout(args)),
   warn: (...args) => console.warn(...args),
   error: (...args) => console.error(...args)
 }
@@ -46,7 +50,8 @@ function toCoreOptions(env, config, directory) {
     profile,
     kmsKeyId,
     pathToCredentials,
-    strategy: env.AWS_SSO_STRATEGY ?? 'multi',
+    // false counts as not set, as for the other settings, so `isCI && 'unset'` works.
+    strategy: env.AWS_SSO_STRATEGY === false ? 'multi' : (env.AWS_SSO_STRATEGY ?? 'multi'),
     localDir: localDirOf(env.AWS_SECRETS_LOCAL_DIR),
     baseDir: directory ?? process.cwd(),
     silent: env.ENV_LOG_MODE === 'silent',

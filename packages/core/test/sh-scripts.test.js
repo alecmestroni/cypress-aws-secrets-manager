@@ -32,6 +32,11 @@ case "$1 $2" in
     exit "\${STUB_LOGIN_STATUS:-0}" ;;
   'sts assume-role')
     [ -z "$STUB_ARGS" ] || printf '[%s]' "$@" > "$STUB_ARGS"
+    # STUB_PROFILE_OUTPUT=text answers as a profile with output = text does, unless the call asks for JSON.
+    if [ "$STUB_PROFILE_OUTPUT" = text ] && [[ " $* " != *' --output json '* ]]; then
+      printf 'ASSUMEDROLEUSER\tarn:aws:sts::%s:assumed-role/r/s\tAROASTUB:s\nCREDENTIALS\tAKIANEW\t2099-01-01T00:00:00Z\tnew-secret\tnew-token\n' "$STUB_ACCOUNT"
+      exit 0
+    fi
     [ -z "$STUB_STS" ] || printf '%s' "$STUB_STS" ;;
   'configure list-profiles')
     [ -z "$STUB_PROFILES" ] || echo "$STUB_PROFILES" ;;
@@ -343,6 +348,31 @@ describePosix('sh/assume_role: aws_authenticate.sh runs the aws_assume_role.sh o
     expect(out).not.toContain('Unable to install prerequisites.')
   })
 
+  // Review of 1.0.4: aws configure sso asks for an output format. With text, jq read nothing: the script wrote empty
+  // keys, said that the login worked and ran the command.
+  it.each(['credentials', 'export'])('the %s method gets the keys of the role when the profile sets output = text', (method) => {
+    const { code, out, calls } = runTemplate({ method, command: 'env', env: { STUB_PROFILE_OUTPUT: 'text' } })
+    expect(calls.filter((call) => call.startsWith('aws sts assume-role'))[0]).toMatch(/ --output json$/)
+    expect(out).not.toContain('jq:')
+    if (method === 'export') expect(out).toMatch(/^AWS_ACCESS_KEY_ID=AKIANEW$/m)
+    else expect(fs.readFileSync(path.join(tmp, '.aws', 'credentials'), 'utf8')).toContain('aws_access_key_id = AKIANEW\n')
+    expect(code).toBe(0)
+  })
+
+  // The upgrade: the file that 1.0.4 wrote with output = text has empty keys and no account ID, with an expiration
+  // date one hour away. The next run must not take it as valid.
+  it('the credentials method replaces the empty keys that 1.0.4 wrote, at the next run', () => {
+    const expiration = Math.floor(Date.now() / 1000) + 3600
+    fs.mkdirSync(path.join(tmp, '.aws'), { recursive: true })
+    const empty = ['[default]', 'aws_access_key_id = ', 'aws_secret_access_key = ', 'aws_session_token = ', `aws_credentials_expiration = ${expiration}`, 'aws_account_id = ']
+    fs.writeFileSync(path.join(tmp, '.aws', 'credentials'), empty.join('\n') + '\n')
+    const { code, out, calls } = runTemplate({ method: 'credentials', command: 'echo COMMAND-RAN', env: { STUB_PROFILE_OUTPUT: 'text' } })
+    expect(calls.filter((call) => call.startsWith('aws sts assume-role'))).toHaveLength(1)
+    expect(fs.readFileSync(path.join(tmp, '.aws', 'credentials'), 'utf8')).toContain('aws_access_key_id = AKIANEW\n')
+    expect(out).toContain('COMMAND-RAN')
+    expect(code).toBe(0)
+  })
+
   // Review of 1.0.3: the SSO profile can be in another account than the role. Its valid session needs no login.
   it('a valid session of a profile in another account logs in nowhere, assumes the role and runs the command', () => {
     const { code, out, calls } = runTemplate({ method: 'export', command: 'echo COMMAND-RAN', env: { STUB_ACCOUNT: '222222222222' } })
@@ -532,6 +562,24 @@ describePosix('sh/assume_role: aws_assume_role.sh', () => {
     expect(run(['-c', script, functions()]).out).toContain('rc=1')
   })
 
+  // Review of 1.0.4: an answer without credentials gave empty keys or the word null, and the script reported success.
+  it.each([
+    ['the text form of a profile with output = text', `CREDENTIALS\tAKIANEW\t2099-01-01T00:00:00Z\tnew-secret\tnew-token`],
+    ['an answer without credentials', '{}'],
+    ['an empty session token', JSON.stringify({ ...JSON.parse(STS_OUTPUT), Credentials: { AccessKeyId: 'AKIANEW', SecretAccessKey: 'new-secret', SessionToken: '' } })],
+    ['an answer without the role ARN', JSON.stringify({ Credentials: JSON.parse(STS_OUTPUT).Credentials })]
+  ])('export_credentials stops on %s, and writes and exports nothing', (_, answer) => {
+    for (const method of ['credentials', 'export']) {
+      const script = `source "$0" test; AWS_METHOD=${method}; export_credentials; echo "rc=$?"; printf '[%s]' "\${AWS_ACCESS_KEY_ID-unset}"`
+      const { out } = run(['-c', script, functions()], { AWS_STS_OUTPUT: answer })
+      expect(out).toContain('rc=1')
+      expect(out).toContain('holds no credentials. Nothing was written or exported.')
+      expect(out).toContain('[unset]')
+      expect(out).not.toContain('jq:')
+      expect(fs.existsSync(path.join(tmp, '.aws', 'credentials'))).toBe(false)
+    }
+  })
+
   it('export_credentials replaces the [default] profile and keeps every other profile', () => {
     const file = path.join(tmp, '.aws', 'credentials')
     fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -682,7 +730,7 @@ describePosix('sh/assume_role: aws_assume_role.sh', () => {
     const script = `source "$0" test; AWS_PROFILE="my profile"; ACCOUNT_ID=${ACCOUNT}; ROLE_NAME="it role"; SESSION_USER="first last"; assume_role_and_save_credentials`
     run(['-c', script, functions()], { STUB_ARGS: args })
     expect(fs.readFileSync(args, 'utf8')).toBe(
-      `[sts][assume-role][--profile][my profile][--role-arn][arn:aws:iam::${ACCOUNT}:role/it role][--role-session-name][first last]`
+      `[sts][assume-role][--profile][my profile][--role-arn][arn:aws:iam::${ACCOUNT}:role/it role][--role-session-name][first last][--output][json]`
     )
   })
 

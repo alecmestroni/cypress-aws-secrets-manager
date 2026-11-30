@@ -199,7 +199,8 @@ async function updateSecret(input, values) {
     return await withSecretLock(options, async (versions) => {
       const read = await resolveSecret(options, log)
       const { client } = read
-      const merged = isOlder(read.version, versions.last) ? await readNotOlder(client, secretName, versions.last) : read
+      const last = versions.last(read.version.arn)
+      const merged = isOlder(read.version, last) ? await readNotOlder(client, secretName, last) : read
       const updatedSecrets = { ...parseExact(merged.secretString), ...changes }
       const response = await client.send(
         new UpdateSecretCommand({

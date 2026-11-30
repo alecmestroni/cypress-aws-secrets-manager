@@ -15,8 +15,8 @@ export interface AwsSecretsManagerConfig {
 }
 
 export interface SecretsEnv {
-  /** Defaults to 'multi'. */
-  AWS_SSO_STRATEGY?: AwsSsoStrategy | undefined
+  /** Defaults to 'multi'. false: not set. */
+  AWS_SSO_STRATEGY?: AwsSsoStrategy | false | undefined
   /** Relative to the directory passed to the plugin, or absolute. false turns the local copy off. */
   AWS_SECRETS_LOCAL_DIR?: string | false | undefined
   ENV_LOG_MODE?: string | undefined
@@ -36,6 +36,7 @@ export function getSecretFromAWS<T extends SecretsEnv>(env: T, directory: string
 
 /**
  * Merges secretValue into the stored secret, and into the local copy when AWS_SECRETS_LOCAL_DIR is set.
+ * @param secretValue - A plain object, also one that an interface types
  * @param directory - The base for pathToCredentials and AWS_SECRETS_LOCAL_DIR; defaults to the working directory
  */
-export function updateSecret(env: SecretsEnv, secretValue: Secrets, directory?: string): Promise<UpdateSecretCommandOutput>
+export function updateSecret(env: SecretsEnv, secretValue: object, directory?: string): Promise<UpdateSecretCommandOutput>

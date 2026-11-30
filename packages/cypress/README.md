@@ -198,7 +198,8 @@ The plugin reads four settings from `config.env`:
 | `kmsKeyId` | No | The KMS key that `updateSecret` sends with the new value. Needed for a secret of another AWS account. |
 
 - `false` counts as not set, as in 2.x: `AWS_SECRETS_LOCAL_DIR: false` turns the local copy off, and
-  `kmsKeyId: false` sends no KMS key.
+  `kmsKeyId: false` sends no KMS key. `AWS_SSO_STRATEGY: false` runs the default strategy, `multi`, so
+  `AWS_SSO_STRATEGY: isCI && 'unset'` works.
 - A relative path, in `AWS_SECRETS_LOCAL_DIR` or `pathToCredentials`, starts from the folder that you
   pass to `getSecretFromAWS`: the folder of `cypress.config.js` in the quick start.
 - The old name `awsSecretsManagerConfig` still works. When both names are set,
@@ -283,8 +284,8 @@ The `credentials` strategy reads a JSON or JavaScript file:
 ```
 
 - `sessionToken` is needed for temporary credentials only. A long-term IAM user key has none.
-- A `.js` or `.cjs` file exports the object with `module.exports`, an `.mjs` file with
-  `export default`.
+- A `.cjs` file exports the object with `module.exports`, an `.mjs` file with `export default`. A
+  `.js` file uses `module.exports`, or `export default` in a package with `"type": "module"`.
 - The plugin reads the file again at each run, so it sees changed credentials.
 - Keep the file outside your repository.
 

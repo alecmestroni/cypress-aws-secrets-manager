@@ -626,30 +626,41 @@ function write_default_profile {
 function export_credentials {
     # Define the path to the AWS credentials file
     local AWS_CREDENTIALS_FILE=~/.aws/credentials
+    local key_id secret token account
 
-    # Check the method for storing the AWS credentials
+    if [[ "$AWS_METHOD" != 'credentials' && "$AWS_METHOD" != 'export' ]]; then
+        echo "Invalid AWS_METHOD. It must be 'credentials' or 'export'."
+        return 1
+    fi
+    # Every value comes from the JSON answer of assume-role. A missing or empty value stops the script before it
+    # writes or exports anything: empty keys must never look like a login. A jq error also gives an empty value.
+    key_id=$(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.AccessKeyId // empty' 2>/dev/null)
+    secret=$(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.SecretAccessKey // empty' 2>/dev/null)
+    token=$(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.SessionToken // empty' 2>/dev/null)
+    account=$(echo "$AWS_STS_OUTPUT" | jq_value '.AssumedRoleUser.Arn // empty | split(":") | .[4] // empty' 2>/dev/null)
+    if [[ -z "$key_id" || -z "$secret" || -z "$token" || -z "$account" ]]; then
+        log_error "The answer of 'aws sts assume-role' holds no credentials. Nothing was written or exported."
+        return 1
+    fi
+
     if [[ "$AWS_METHOD" == 'credentials' ]]; then
         # If the method is 'credentials', write the [default] profile of the AWS credentials file
         write_default_profile "$AWS_CREDENTIALS_FILE" "[default]
-aws_access_key_id = $(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.AccessKeyId')
-aws_secret_access_key = $(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.SecretAccessKey')
-aws_session_token = $(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.SessionToken')
+aws_access_key_id = $key_id
+aws_secret_access_key = $secret
+aws_session_token = $token
 aws_credentials_expiration = $(expiration_date)
-aws_account_id = $(echo "$AWS_STS_OUTPUT" | jq_value '.AssumedRoleUser.Arn | split(":") | .[4]')" || return 1
-    elif [[ "$AWS_METHOD" == "export" ]]; then
+aws_account_id = $account" || return 1
+    else
         # If the method is 'export', export the credentials as environment variables
-        export AWS_ACCESS_KEY_ID=$(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.AccessKeyId')
+        export AWS_ACCESS_KEY_ID="$key_id"
         log_info "AWS_ACCESS_KEY_ID set."
-        export AWS_SECRET_ACCESS_KEY=$(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.SecretAccessKey')
+        export AWS_SECRET_ACCESS_KEY="$secret"
         log_info "AWS_SECRET_ACCESS_KEY set."
-        export AWS_SESSION_TOKEN=$(echo "$AWS_STS_OUTPUT" | jq_value '.Credentials.SessionToken')
+        export AWS_SESSION_TOKEN="$token"
         log_info "AWS_SESSION_TOKEN set."
         export AWS_CREDENTIALS_EXPIRATION=$(expiration_date)
-        export AWS_ACCOUNT_ID=$(echo "$AWS_STS_OUTPUT" | jq_value '.AssumedRoleUser.Arn | split(":") | .[4]')
-    else
-        # If the method is neither 'credentials' nor 'export', print an error message and return 1
-        echo "Invalid AWS_METHOD. It must be 'credentials' or 'export'."
-        return 1
+        export AWS_ACCOUNT_ID="$account"
     fi
 }
 
@@ -657,7 +668,8 @@ aws_account_id = $(echo "$AWS_STS_OUTPUT" | jq_value '.AssumedRoleUser.Arn | spl
 function assume_role_and_save_credentials {
     # Assume the AWS role and save the output. Each value is one argument, whatever it holds.
     # --profile, as the session check uses: the AWS CLI prefers keys that the shell exports to AWS_PROFILE.
-    if ! AWS_STS_OUTPUT=$(aws sts assume-role --profile "$AWS_PROFILE" --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}" --role-session-name "$SESSION_USER"); then
+    # --output json: the profile can set text, table or yaml, and jq reads JSON only.
+    if ! AWS_STS_OUTPUT=$(aws sts assume-role --profile "$AWS_PROFILE" --role-arn "arn:aws:iam::${ACCOUNT_ID}:role/${ROLE_NAME}" --role-session-name "$SESSION_USER" --output json); then
         return 1
     fi
     log_info "Updating credentials from assumed role..."

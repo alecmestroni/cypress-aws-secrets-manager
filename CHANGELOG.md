@@ -3,6 +3,69 @@
 Each package has its own version number. An entry names each package that it releases, with its
 version.
 
+## aws-secrets-manager-core 1.0.5, mocha-aws-secrets-manager 1.0.5, playwright-aws-secrets-manager 1.0.5, cypress-aws-secrets-manager 3.0.5
+
+Fixes for the bugs that four new reviews of the published 1.0.4 and 3.0.4 found, and for a lock race on
+Windows that the CI found. Each bug was reproduced on the published version first, and each fix has a
+test that fails on 1.0.4.
+
+### aws-secrets-manager-core 1.0.5
+
+- A secret named by a partial ARN, an ARN without the random suffix, is reused again in the child
+  processes and the workers. 1.0.4 read it from AWS again in each one: a regression of 1.0.4.
+  `AWS_SECRETS_SOURCE` also holds the ARN as written, when AWS gave another ARN.
+- Two updates of one secret at the same time, one by its name and one by its partial ARN, lose no
+  merge when the name ends in a hyphen and six letters or digits, such as `my-team/e2e-runner`. The
+  text of such an ARN looks like a full ARN, so 1.0.4 took two different locks. An ARN now also takes
+  the lock of the name as written in it.
+- On Windows, the update lock tries again when Windows refuses the lock folder for a moment: `EPERM`,
+  `EACCES`, `EBUSY` or `ENOTEMPTY`. 1.0.4 could stop with that error when two processes updated at the
+  same time.
+- The assume-role login script asks the AWS CLI for JSON. With `output = text` in the profile, 1.0.4
+  wrote empty keys to `~/.aws/credentials`, or exported them, and said that the login worked. Now a
+  missing value stops the script, and it writes and exports nothing. The next run replaces a
+  credentials file with the empty keys of 1.0.4.
+- `loadSync` also gives the resolved options with a reuse: `{ reused: true, options }`. A wrapper can
+  then apply the `override` and `allowUnsafeKeys` of its own call.
+- The types:
+  - `updateSecret` and `publishToEnv` take an object that an interface types. 1.0.4 refused it with
+    TS2345, because an interface has no index signature.
+  - `allowUnsafeKeys` takes a readonly list, such as `['NODE_OPTIONS'] as const`. 1.0.4 refused it with
+    TS4104.
+  - With `exactOptionalPropertyTypes`, `resolveOptions`, `loadSync` and `hasSecretsFor` take a
+    `secretName` and a `region` of type `string | undefined`, such as `process.env.SECRET_NAME`. 1.0.4
+    refused them with TS2379. The new type `OptionalOptions<T>` gives this form.
+
+### mocha-aws-secrets-manager 1.0.5 and playwright-aws-secrets-manager 1.0.5
+
+- A second `loadSecretsSync()` that reuses the secret applies the `override` and `allowUnsafeKeys` of
+  its own call, in the same process and in a child process. 1.0.4 ignored them with no warning. The
+  reuse still makes no AWS call, and it prints no second warning.
+- The types take an object that an interface types in `updateSecret`, and a readonly list in
+  `allowUnsafeKeys`.
+- Both depend on `aws-secrets-manager-core` ^1.0.5.
+
+### cypress-aws-secrets-manager 3.0.5
+
+- `AWS_SSO_STRATEGY: false` runs the default strategy, `multi`, as `false` counts as not set for the
+  other settings. 3.0.4 stopped with `Invalid strategy "false"`. So `AWS_SSO_STRATEGY: isCI && 'unset'`
+  works.
+- Outside Cypress, a stdout that takes no colors, such as a file, gets the progress lines without color
+  codes. 3.0.4 wrote the codes there when stderr was a terminal.
+- The types take an object that an interface types in `updateSecret`, and `false` for
+  `AWS_SSO_STRATEGY`.
+- With the core fixes above. It depends on `aws-secrets-manager-core` ^1.0.5.
+
+### Documentation
+
+- TypeScript: the form for one key inside a stored object casts the stored object:
+  `{ db: { ...(getSecrets().db as object), host: 'new-host' } }`.
+- Playwright: UI mode, watch mode and the VS Code extension read the secret once, when the session
+  starts. Restart the session to read a new version.
+- Mocha: the Quick start covers `aws-secrets.config.js` in a package with `"type": "module"`: use
+  `export default`, or name the file `aws-secrets.config.cjs`. Every README gives the same rule for a
+  credentials file.
+
 ## aws-secrets-manager-core 1.0.4, mocha-aws-secrets-manager 1.0.4, playwright-aws-secrets-manager 1.0.4, cypress-aws-secrets-manager 3.0.4
 
 Fixes for the bugs that four new reviews of the published 1.0.3 and 3.0.3 found. Each bug was

@@ -204,6 +204,8 @@ describe('the update lock', () => {
   })
 
   it('runs the update without the lock when the temp folder refuses it', async () => {
+    // On Windows the lock tries again first, for busyMs.
+    settings.busyMs = 100
     const { mkdirSync } = fs
     jest.spyOn(fs, 'mkdirSync').mockImplementation((target, ...rest) => {
       if (String(target).endsWith('.lock')) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
@@ -214,6 +216,8 @@ describe('the update lock', () => {
   })
 
   it('runs the update without the lock when a stale lock cannot be removed', async () => {
+    // On Windows the lock tries again first, for busyMs, and each removal for retryMs.
+    Object.assign(settings, { busyMs: 100, retryMs: 20 })
     const options = lockOptions()
     const lockPath = holdLock(options, `${deadPid()} token`)
     const { rmSync } = fs
