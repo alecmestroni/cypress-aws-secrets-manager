@@ -112,6 +112,9 @@ module.exports = async () => {
 }
 ```
 
+In a package with `"type": "module"`, a `.js` file is an ES module, which has no `require` and no
+`module.exports`. There, name these files `load-secrets.cjs` and `global-setup.cjs`.
+
 **3. Log in, then run.**
 
 ```bash
@@ -170,6 +173,9 @@ About the configuration file:
 - A relative `localDir` or `pathToCredentials` starts from the folder of the file.
 - A missing `secretName` or `region`, or an unknown strategy, stops with an error that names the key
   and where to set it. A blank string counts as missing.
+- An option of the wrong type stops in the same way, such as `"silent" must be true or false, not a
+  string`. The paths, names and `strategy` take a string, `silent` and `override` take `true` or
+  `false`, and `allowUnsafeKeys` takes a list of names.
 
 ```text
 "secretName" is missing. Set it in one of: aws-secrets.config.js, aws-secrets.config.cjs, aws-secrets.config.mjs, aws-secrets.config.json in the base folder or a parent folder; the options passed to loadSecrets(); the environment variable AWS_SECRETS_NAME.
@@ -191,8 +197,9 @@ Call `resolveOptions` first, as the [quick start](#quick-start) does.
 - `profile` and `default` read AWS SSO profiles only. For a profile with keys, a role or a
   `credential_process`, use `unset` and set `AWS_PROFILE` to the profile name.
 - `multi` moves on after any error, also when the login works and the secret does not exist. A later
-  attempt can then read the secret with other credentials. Set the strategy to see the AWS error of one
-  login.
+  attempt can then read the secret with other credentials. When no attempt gets the secret and a login
+  worked, the error says so: it names the strategy, the secret, the region and the AWS error, such as
+  `ResourceNotFoundException`.
 - With `unset`, `AWS_PROFILE` wins over the key variables: the AWS SDK for JavaScript skips the keys
   when a profile is set.
 
@@ -213,6 +220,9 @@ The `credentials` strategy reads a JSON or JavaScript file:
   `export default`. A path without extension finds what `require()` finds: a `.js` or `.json` file,
   or the `index` of a folder.
 - The core reads the file again at each call, so it sees changed credentials.
+- A JavaScript file that does not run gives an error with the kind of the error and its line, never
+  the text of the file, which holds your keys. Node gives no line for a syntax error in an `.mjs`
+  file: then `node --check <file>` shows it.
 - Keep the file outside your repository.
 
 ## Log in to AWS
@@ -321,11 +331,19 @@ the response of AWS. With `localDir`, it also rewrites the local copy, because t
 the next run. With `kmsKeyId`, it sends that KMS key with the new value.
 
 - A key whose value is `undefined` stays as it is. A `null` value is stored as `null`.
+- Each value must be one that JSON holds: a text, a number, `true`, `false`, `null`, a list or an
+  object. A function, a Symbol, a BigInt, `NaN` or `Infinity` stops the update before any AWS call,
+  with an error that names the key. A `Date` is stored as its JSON text.
 - The keys that you do not change keep their stored text, numbers too: `1.0` stays `1.0`, and a large
   integer keeps every digit.
 - The updates of one secret run one at a time on the same machine: in one process, and across the
-  processes of the machine, such as parallel workers. A waiting update stops after 120 seconds, with an
-  error that names the lock folder in the temp folder.
+  processes of the machine, such as parallel workers. The name and the full ARN of a secret share the
+  lock. A waiting update stops after 120 seconds, with an error that names the lock folder in the temp
+  folder.
+- For some seconds after a write, Secrets Manager can still answer a read with the version before it.
+  So `updateSecret` waits until a read returns the version that it wrote, for up to 10 seconds. During
+  the next minute, an update on the same machine reads again while it gets an older version. If it
+  still gets one after 10 seconds, it stops with an error, before it writes, so no key goes.
 - Two machines that update the same secret at the same time can still lose one of the merges, such as
   two CI jobs. Let one job at a time update a secret.
 
@@ -337,7 +355,8 @@ the whole test session, such as an assume-role chain limited to one hour, and to
 
 - The file is `<localDir>/<secret name>.json`: `my-team/e2e` gives `.secrets/my-team/e2e.json`. A full
   ARN gives the secret name with its random suffix, such as `my-secret-AbCdEf.json`. A secret name
-  cannot place the file outside `localDir`.
+  cannot place the file outside `localDir`. The path is normalized, so the names `a//b`, `a/./b` and
+  `a/x/../b` share the file of `a/b`.
 - The file holds the secret in clear text, readable by your user only: mode `0600`, and `0700` for a
   folder that the core creates. A folder that exists keeps its mode. A copy that an older version
   wrote readable by other users becomes owner-only at its next read, and before `updateSecret` writes
@@ -398,7 +417,7 @@ secret can set a variable in every process that loads it: give that access only 
 
 | Function | What it does |
 | --- | --- |
-| `resolveOptions(options?, { env }?)` | Merges the configuration file, `options` and the environment variables. Then it checks `secretName`, `region` and `strategy`, and makes `baseDir` absolute. |
+| `resolveOptions(options?, { env }?)` | Merges the configuration file, `options` and the environment variables. Then it checks `secretName`, `region`, `strategy` and the type of each option, and makes `baseDir` absolute. |
 | `loadSecrets(options)` | Returns the secret as an object: from the local copy when it exists, else from AWS, and then writes the local copy. |
 | `loadSync(options?)` | Resolves the options and loads the secret in a child Node process, and waits for it. Returns `{ reused: true }` when this process or a parent process already published the secret of the same name and region, else `{ reused: false, secrets, options }`. The child writes its logs to the same stderr, and sends the secret back on a private pipe. The options cannot hold a `logger`, because a function cannot reach the child. |
 | `updateSecret(options, values)` | Merges `values` into the stored secret and into the local copy. Returns the response of AWS. |
@@ -408,8 +427,8 @@ secret can set a variable in every process that loads it: give that access only 
 | `hasSecretsFor(options, { env }?)` | Says whether this process or a parent process published the secret of the same name and region. |
 | `isUnsafeEnvName(name)` | Says whether a key makes programs run code. See [above](#put-the-secret-in-processenv). |
 | `createLogger({ logger, silent }?)` | Returns the logger of the core: stderr by default. |
-| `checkOnMandatoryKeys(object, keys, log?)` | Logs the missing keys, and throws, when `object` lacks one of `keys`. |
-| `isPlainObject(value)` | Says whether `value` is a plain object. |
+| `checkOnMandatoryKeys(object, keys, log?)` | Logs the missing keys, and throws, when a key of `keys` is missing in `object`, or holds a falsy value such as `''`, `0` or `false`. |
+| `isPlainObject(value)` | Says whether `value` is a plain object: not a list, a `Map`, a `Date` or `null`. |
 | `resetEnvState()` | A test helper: forgets the memory, as a new process would. |
 | `STRATEGIES`, `CONFIG_FILES`, `ENV_OPTIONS`, `JSON_VARIABLE`, `SOURCE_VARIABLE`, `separator` | The constants that the wrappers share. |
 
