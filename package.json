@@ -1,36 +1,28 @@
 {
-  "name": "cypress-aws-secrets-manager",
-  "version": "2.3.4",
-  "description": "Cypress Plugin | Integrate the power of AWS Secrets Manager seamlessly into your Cypress tests with the cypress-aws-secrets-manager plugin. This lightweight yet powerful plugin facilitates the secure loading of secrets stored in AWS Secrets Manager directly into your Cypress environment variables.",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
+  "name": "aws-secrets-manager-monorepo",
+  "private": true,
+  "description": "aws-secrets-manager-core and its Cypress, Mocha and Playwright wrappers.",
+  "workspaces": [
+    "packages/*"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git"
   },
-  "keywords": [
-    "aws",
-    "cypress",
-    "secret",
-    "secretsmanager",
-    "aws-secrets-manager",
-    "env"
-  ],
   "author": "alec-js",
   "license": "MIT",
-  "bugs": {
-    "url": "https://github.com/alecmestroni/cypress-aws-secrets-manager/issues"
-  },
-  "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager#readme",
-  "dependencies": {
-    "@aws-sdk/client-secrets-manager": "^3.637.0",
-    "@aws-sdk/credential-providers": "^3.637.0",
-    "chalk": "^4.1.2",
-    "number-to-words": "^1.2.4"
+  "scripts": {
+    "test": "jest",
+    "e2e": "bash e2e/run.sh"
   },
   "devDependencies": {
+    "aws-sdk-client-mock": "^4.1.0",
+    "jest": "^29.7.0",
     "typescript": "^5.2.2"
+  },
+  "jest": {
+    "projects": [
+      "<rootDir>/packages/*"
+    ]
   }
 }

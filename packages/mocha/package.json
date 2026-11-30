@@ -1,0 +1,61 @@
+{
+  "name": "mocha-aws-secrets-manager",
+  "version": "1.0.0",
+  "description": "Mocha | Load an AWS Secrets Manager secret into process.env before your tests run. Zero code with one --require, or a small programmatic API.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./register": {
+      "types": "./register.d.ts",
+      "default": "./register.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "register.js",
+    "register.d.ts"
+  ],
+  "scripts": {
+    "test": "jest"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git",
+    "directory": "packages/mocha"
+  },
+  "keywords": [
+    "aws",
+    "mocha",
+    "secret",
+    "secretsmanager",
+    "aws-secrets-manager",
+    "env"
+  ],
+  "author": "alec-js",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/alecmestroni/cypress-aws-secrets-manager/issues"
+  },
+  "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/mocha#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "peerDependencies": {
+    "mocha": ">=10"
+  },
+  "dependencies": {
+    "aws-secrets-manager-core": "^1.0.0"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "<rootDir>/test/**/*.test.js"
+    ]
+  }
+}

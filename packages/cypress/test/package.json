@@ -1,0 +1,35 @@
+{
+  "name": "cypress-aws-secrets-manager-test",
+  "version": "1.0.0",
+  "description": "Test for Cypress Plugin | Integrate the power of AWS Secrets Manager seamlessly into your Cypress tests with the cypress-aws-secrets-manager plugin. This lightweight yet powerful plugin facilitates the secure loading of secrets stored in AWS Secrets Manager directly into your Cypress environment variables.",
+  "main": "index.js",
+  "scripts": {
+    "cy:open": "npx cypress open -e envName=test --e2e",
+    "cy:run": "npx cypress run -e envName=test",
+    "test:aws": "node integration/live-aws.js",
+    "test:e2e-aws": "bash integration/e2e-consumer/run.sh"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git"
+  },
+  "keywords": [
+    "aws",
+    "cypress",
+    "secret",
+    "secretsmanager",
+    "aws-secrets-manager",
+    "env"
+  ],
+  "author": "alec-js",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/alecmestroni/cypress-aws-secrets-manager/issues"
+  },
+  "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/cypress#readme",
+  "dependencies": {
+    "cypress": "^15.21.1",
+    "cypress-aws-secrets-manager": "file:..",
+    "cypress-env": "^2.0.1"
+  }
+}

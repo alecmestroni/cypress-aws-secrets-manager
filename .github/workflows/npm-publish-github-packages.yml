@@ -1,5 +1,5 @@
-# This workflow will run tests using node and then publish a package to GitHub Packages on every push
-# For more information see: https://docs.github.com/en/actions/publishing-packages/publishing-nodejs-packages
+# Tests every pull request and every push to main, then publishes to npm from main.
+# npm trusted publishing names this file, so keep its file name.
 
 name: Node.js Package
 
@@ -11,40 +11,187 @@ on:
     branches:
       - main
 
+# Read-only by default: only the publish job asks for more.
+permissions:
+  contents: read
+
 jobs:
-  build:
+  unit:
+    name: unit (node ${{ matrix.node }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # Oldest Cypress with cy.env() and the latest release
-        cypress: ['15.10.0', 'latest']
-    name: test (cypress ${{ matrix.cypress }})
+        # Node 22 is the oldest that the packages support. Each version loads ES module configs its own way.
+        node: [22, 24]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      # Before any install: a lockfile must never take our packages from a registry.
+      - run: node scripts/check-lockfile.js
+      - run: npm ci
+      - run: npm test
+
+  cypress:
+    name: cypress ${{ matrix.cypress }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Cypress with cy.env(), and the newest one checked. A new release must not block a
+        # publish: the cypress-latest job runs it.
+        cypress: ['15.10.0', '15.21.2']
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
+      - run: node scripts/check-lockfile.js
+      # The test project links the plugin. The plugin finds its dependencies in the root node_modules.
       - run: npm ci
-      - run: cd test && npm ci
-      - run: cd test && npm install --no-save cypress@${{ matrix.cypress }}
-      - run: cd test && npm run cy:run
-      - run: cd test && npx jest
-  publish-gpr:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: build
+      - run: cd packages/cypress/test && npm ci
+      - run: cd packages/cypress/test && npm install --no-save cypress@${{ matrix.cypress }}
+      - run: cd packages/cypress/test && npm run cy:run
+
+  # Not in the needs of publish: it reports a new Cypress release, and blocks nothing.
+  cypress-latest:
+    name: cypress latest (does not block the publish)
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: node scripts/check-lockfile.js
+      - run: npm ci
+      - run: cd packages/cypress/test && npm ci
+      - run: cd packages/cypress/test && npm install --no-save cypress@latest
+      - run: cd packages/cypress/test && npm run cy:run
+
+  # Not in the needs of publish until it has passed: no Windows run has checked the packages yet.
+  unit-windows:
+    name: unit (windows, does not block the publish)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: node scripts/check-lockfile.js
+      - run: npm ci
+      - run: npm test
+
+  # Git Bash: node gives the login template a Windows path, and the AWS CLI and jq.exe end their lines
+  # with CRLF. Not in the needs of publish until it has passed.
+  login-windows:
+    name: login scripts (windows, Git Bash, does not block the publish)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: command -v jq || choco install jq --no-progress -y
+      - run: jq --version && bash --version | head -n 1
+      - run: bash e2e/login.sh
+
+  # WSL, the Linux of Windows: the scripts copy the AWS config of the Windows user and add no line to
+  # ~/.bashrc. Not in the needs of publish until it has passed.
+  login-wsl:
+    name: login scripts (windows, WSL, does not block the publish)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+        with:
+          distribution: Ubuntu-24.04
+          additional-packages: jq curl xz-utils ca-certificates
+      - name: An AWS config for the Windows user
+        shell: bash
+        run: mkdir -p "$USERPROFILE/.aws" && printf '[profile e2e-windows]\nregion = eu-west-2\n' >"$USERPROFILE/.aws/config"
+      - name: The login e2e inside WSL
+        shell: wsl-bash {0}
+        run: |
+          set -euo pipefail
+          grep -i microsoft /proc/version
+          curl -fsSL https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz | tar -xJ -C "$HOME"
+          export PATH="$HOME/node-v22.14.0-linux-x64/bin:$PATH"
+          cp -R . "$HOME/repo" && cd "$HOME/repo"
+          E2E_KEEP=1 E2E_TMP="$HOME/e2e" bash e2e/login.sh
+          # Each assume-role run had an empty home: check_wsl filled it from Windows, and set_path wrote nothing.
+          for home in "$HOME"/e2e/e2e-login-*/*/home; do
+            grep -qx '\[profile e2e-windows\]' "$home/.aws/config"
+            test ! -e "$home/.bashrc"
+          done
+
+  e2e:
+    name: e2e ${{ matrix.runner }} (packed tarballs)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [cypress, mocha, playwright]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - run: node scripts/check-lockfile.js
+      - run: npm ci
+      # A fresh project installs the tarballs as a user does, and reads a stub Secrets Manager.
+      - run: npm run e2e -- ${{ matrix.runner }}
+      # The login templates with bash, and with sh as the 2.3.4 README showed: dash on Ubuntu.
+      - if: matrix.runner == 'mocha'
+        run: bash e2e/login.sh
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [unit, cypress, e2e]
+    runs-on: ubuntu-latest
+    # Two quick merges must not race to publish the same version.
+    concurrency:
+      group: npm-publish
+      cancel-in-progress: false
     permissions:
       contents: read
       # Required by npm trusted publishing (OIDC): no NPM_TOKEN secret is used
       id-token: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           # Trusted publishing requires Node >= 22.14.0 and npm >= 11.5.1
           node-version: 24
           registry-url: 'https://registry.npmjs.org'
-      - run: npm --version
-      - run: npm ci
-      - run: npm publish
+      # An npm older than 11.5.1 cannot publish with OIDC: stop here, before the first publish.
+      - name: Check that npm can use trusted publishing
+        run: |
+          node -e '
+            const version = process.argv[1]
+            const [major, minor, patch] = version.split(".").map(Number)
+            const ok = major > 11 || (major === 11 && (minor > 5 || (minor === 5 && patch >= 1)))
+            console.log("npm " + version)
+            if (!ok) {
+              console.error("Trusted publishing needs npm 11.5.1 or later. Use a Node whose npm is 11.5.1 or later.")
+              process.exit(1)
+            }
+          ' "$(npm --version)"
+      # No install: the packages have no build step, and no dependency runs in the job that can mint the token.
+      # The wrappers depend on the core, so the core goes first, and a failed publish stops the loop.
+      - name: Publish each new version, the core first
+        run: |
+          for dir in packages/core packages/cypress packages/mocha packages/playwright; do
+            name=$(node -p "require('./$dir/package.json').name")
+            version=$(node -p "require('./$dir/package.json').version")
+            # Compare what npm prints, not its exit code: only an exact match means the version is out.
+            if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+              echo "$name@$version is already on npm: nothing to publish"
+            else
+              (cd "$dir" && npm publish)
+            fi
+          done

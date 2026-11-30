@@ -1,27 +1,12 @@
 #!/bin/bash
 
-# This script needs some necessary environment variables for AWS authentication
-# based on the specified environment argument. Ensure that the environments are
-# properly configured within the script before running it.
-#
-# If the provided argument does not match any supported environments, an error
-# message will be printed and the script will exit with status 1.
-#
-# Required environment variables:
-# - AWS_PROFILE_<environment>: The AWS CLI profile for the specified environment.
-# - ACCOUNT_ID_<environment>: The AWS account ID for the specified environment.
+# Copies of aws_authenticate.sh made up to cypress-aws-secrets-manager 2.3.4 download this file
+# from main at every run. Since 3.0.0 the login scripts ship in the npm package
+# aws-secrets-manager-core. This file stops those copies, and says how to replace them.
 
-# Check to see if we are already logged in
-ACCOUNT_ID_TEMP=$(aws sts get-caller-identity --query "Account" --profile $AWS_PROFILE | tr -d '"')
-
-# If response is "533223568588" we are already logged in
-if [ "$ACCOUNT_ID_TEMP" = "$AWS_USER" ]; then
-    echo "AWS SSO session still valid, no login needed"
-
-# Else we login with "aws sso login"
-else
-    echo ""
-    echo "AWS SSO session expired, login needed"
-    echo ""
-    aws sso login --profile onboarding-noprod
-fi
+echo "❌ This aws_authenticate.sh downloads its login script from GitHub at every run. cypress-aws-secrets-manager 3.0.0 no longer supports that." >&2
+echo "   Replace it with the 3.0.0 version: it runs the login script of the npm package aws-secrets-manager-core." >&2
+echo "   Steps: https://github.com/alecmestroni/cypress-aws-secrets-manager/blob/main/MIGRATION.md#login-scripts" >&2
+# Sourced from an open terminal: return, so the terminal stays open.
+[[ $- == *i* ]] && return 1
+exit 1

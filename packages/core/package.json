@@ -1,0 +1,58 @@
+{
+  "name": "aws-secrets-manager-core",
+  "version": "1.0.0",
+  "description": "Loads an AWS Secrets Manager secret for any test runner: login strategies, a local copy and updates. The engine of cypress-aws-secrets-manager, mocha-aws-secrets-manager and playwright-aws-secrets-manager.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./sh/*": "./sh/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "src/",
+    "sh/"
+  ],
+  "scripts": {
+    "test": "jest"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alecmestroni/cypress-aws-secrets-manager.git",
+    "directory": "packages/core"
+  },
+  "keywords": [
+    "aws",
+    "secret",
+    "secretsmanager",
+    "aws-secrets-manager",
+    "env",
+    "testing"
+  ],
+  "author": "alec-js",
+  "license": "MIT",
+  "bugs": {
+    "url": "https://github.com/alecmestroni/cypress-aws-secrets-manager/issues"
+  },
+  "homepage": "https://github.com/alecmestroni/cypress-aws-secrets-manager/tree/main/packages/core#readme",
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@aws-sdk/client-secrets-manager": "^3.1178.0",
+    "@aws-sdk/credential-providers": "^3.1178.0",
+    "chalk": "^4.1.2",
+    "number-to-words": "^1.2.4"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "<rootDir>/test/**/*.test.js"
+    ]
+  }
+}
