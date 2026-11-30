@@ -3,6 +3,92 @@
 Each package has its own version number. An entry names each package that it releases, with its
 version.
 
+## aws-secrets-manager-core 1.0.1, mocha-aws-secrets-manager 1.0.1, playwright-aws-secrets-manager 1.0.1, cypress-aws-secrets-manager 3.0.1
+
+Fixes for the bugs that four reviews of the published packages found. Each bug was reproduced on the
+published version first, and each fix has a test.
+
+### aws-secrets-manager-core 1.0.1
+
+- `updateSecret` no longer loses a merge when two updates of one secret overlap. The updates of one
+  secret run one at a time: in one process, and across the processes of one machine, through a lock
+  folder in the temp folder. A waiting update stops after 120 seconds, with an error that names the
+  folder. Two machines can still overlap.
+- `updateSecret` changes only the keys that it is asked to change. The other keys keep their stored
+  text: 1.0.0 turned `1.0` into `1`, and dropped the last digits of a large integer. The local copy
+  keeps the stored text too.
+- `updateSecret` leaves a key whose value is `undefined` as it is. 1.0.0 deleted the key from AWS and
+  from the local copy.
+- The assume-role login script assumes the role with the profile of the environment, through
+  `--profile`. With 1.0.0, static keys that the shell exports won over the profile, so another identity
+  assumed the role, or AWS refused it.
+- The local copy is written to a new file, then renamed. A process that reads it during a write gets
+  the old file or the new one, never half a file.
+- `aws-secrets.config.json`, a JSON credentials file and a local copy can start with a UTF-8 byte order
+  mark, as some Windows editors write.
+- `publishToEnv`:
+  - puts the keys named like members of `Object.prototype`, such as `toString`, in `process.env`. 1.0.0
+    skipped them as existing variables.
+  - removes a variable that still holds the value that it published last, when the secret now holds
+    `null`.
+  - skips a value with a NUL character, and reports it. 1.0.0 let the system cut the value at that
+    character.
+  - skips the keys `AWS_SECRETS_JSON` and `AWS_SECRETS_SOURCE`, and reports them. 1.0.0 lost their
+    values without a word.
+- `hasSecrets()` is false when `AWS_SECRETS_JSON` holds no JSON object, because `readSecrets()` then
+  throws.
+- An error prints once. An `updateSecret` of a missing secret, and a credentials file that misses a
+  key, printed it twice.
+- The error of `loadSync()` with a logger no longer names `loadSync()`, which the wrappers call for you.
+
+### mocha-aws-secrets-manager 1.0.1 and playwright-aws-secrets-manager 1.0.1
+
+- `updateSecret(values, options)` writes the secret that the options name. With 1.0.0,
+  `AWS_SECRETS_NAME` and `AWS_SECRETS_REGION` won, so the update went to another secret.
+- The options are checked before any AWS read: options that are not an object, an `override` that is
+  not `true` or `false`, and an `allowUnsafeKeys` that is not a list of names. 1.0.0 took a wrong
+  `override` without a word, and gave the other errors after the read.
+- The warning about skipped keys gives the new reasons: a value with a NUL character, and the names
+  that the core sets itself.
+- Both depend on `aws-secrets-manager-core` ^1.0.1.
+
+### mocha-aws-secrets-manager 1.0.1
+
+- When the register cannot load the secret, it tries once and prints the error once. Mocha 11.8 and
+  later load a `--require` file again with `import()` after `require()` fails, so 1.0.0 tried twice and
+  printed the error twice.
+
+### cypress-aws-secrets-manager 3.0.1
+
+- The progress and status lines go to stdout again, as in 2.x. The warnings and errors stay on stderr.
+  On stderr, Cypress 15.10 marks each line of a plugin, and Cypress 16 moves the block.
+- A load error prints once. 3.0.0 printed it twice.
+- A numeric `AWS_SECRETS_LOCAL_DIR`, such as `--env AWS_SECRETS_LOCAL_DIR=2024`, names a folder. 3.0.0
+  stopped with a type error.
+- `AWS_SECRET_MANAGER_CONFIG` wins over the old name `awsSecretsManagerConfig` when both are set.
+- An `AWS_SECRET_MANAGER_CONFIG` given as text, such as `--env AWS_SECRET_MANAGER_CONFIG=my-team/e2e`,
+  gets a clear error. 3.0.0 listed its characters as missing keys.
+- The messages name `AWS_SECRET_MANAGER_CONFIG`, the documented name. `getSecretFromAWS` without an env
+  object warns, and throws no type error.
+- Depends on `aws-secrets-manager-core` ^1.0.1.
+
+### Documentation
+
+- `profile` and `default` read AWS SSO profiles only, as in 2.x. For another profile type, use `unset`
+  with `AWS_PROFILE`. With `unset`, `AWS_PROFILE` wins over the key variables.
+- `multi` moves on after any error, a missing secret too.
+- The login scripts split the command on spaces: put a complex command in an npm script.
+- A number reaches `process.env` through JavaScript, so `1.0` gives `1`. Store such a value as text.
+- One run loads one secret. AWS limits a secret to 64 KB, which fits in one variable.
+- With pnpm, add the core as a direct dependency before you copy a login script.
+- Playwright: a configuration file in a `"type": "module"` package uses `export default`, or the
+  `.cjs` extension. `updateSecret` from a subfolder layout takes `{ baseDir }`.
+- Mocha: the register does not see `AWS_SECRETS_*` in a `.env` file. The "What you see" section shows
+  the real output of a failed load.
+- Cypress: the update example passes `{ log: false }`. On Cypress 15.x, only `allowCypressEnv: false`
+  keeps the values out of the browser. `updateSecret` became an export in 3.0.0.
+- A TypeScript project needs `@types/node`.
+
 ## cypress-aws-secrets-manager 3.0.0, and the first release of the core and the wrappers
 
 This release publishes `cypress-aws-secrets-manager` 3.0.0, and version 1.0.0 of three new
